@@ -1,0 +1,11 @@
+{
+  "apache/kafka": "prrisk_kafka",
+  "apache/hbase": "prrisk_hbase",
+  "apache/hadoop": "prrisk_hadoop",
+  "apache/beam": "prrisk_beam",
+  "apache/flink": "prrisk_flink",
+  "apache/camel": "prrisk_camel",
+  "apache/spark": "prrisk_spark",
+  "hibernate/hibernate-orm": "prrisk_hibernate",
+  "wildfly/wildfly": "prrisk_wildfly"
+}
