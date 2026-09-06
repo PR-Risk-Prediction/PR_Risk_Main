@@ -216,3 +216,49 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------
+# Project specific
+# ---------------------------------------------------------------
+
+# Cloned target repositories (Kafka, Hadoop, ...) - see README
+repos/
+*_repo/
+
+# Raw collection inputs and intermediates
+jira_bulk_exports/
+szz_results/
+szz_unleashed/
+
+# Generated graphs, models, tuning and figures
+graphs/
+checkpoints/
+artifacts/
+tuning_results/
+visualizations/
+dataset_cache*.pkl
+PR_*.pkl
+*.pt
+
+# Graph builder caches and outputs
+HeterogeneousGraphBuilding/RiskScoring/outputs/
+HeterogeneousGraphBuilding/artifacts/
+HeterogeneousGraphBuilding/graph_building/cache/
+
+# Multi-label pipeline runtime directories
+Multi-Label-pipeline/SamplingLoopData/
+Multi-Label-pipeline/UncertainPoint*/
+Multi-Label-pipeline/AcceptedLabels/
+Multi-Label-pipeline/HumanEscalation/
+Multi-Label-pipeline/ModelIntermediateOutputs/
+Multi-Label-pipeline/ML_Label_Input_*.csv
+
+# Mongo dumps
+*.bson
+*.dump
+*.archive
+mongodb_backups/
+
+# NOTE: deliberately NOT ignoring *.csv wholesale. The previous project did,
+# which is why none of its labelled data was ever committed. Ignore the
+# directories that hold generated data instead, so real datasets can be tracked.
