@@ -1,0 +1,93 @@
+# Pipeline configuration for PRism SZZ + mapping pipeline
+# Edit this file to customize behavior for different projects or runs.
+# Placeholders: {PROJECT_KEY} will be replaced at runtime with the actual project key
+
+allow_env_overrides: false
+
+jira:
+  # Base URL for Jira REST / CSV export. Matches current code default.
+  base_url: "https://issues.apache.org/jira"
+  # base_url: "https://issues.redhat.com"
+  # base_url: "https://hibernate.atlassian.net"
+
+  mongodb_connection_string: "mongodb://localhost:27017/"
+
+  jql_queries:
+    all_issues: "project = {PROJECT_KEY} ORDER BY key ASC"
+
+szz:
+  # Placeholder used in regexes when building project-specific patterns.
+  project_key_placeholder: "{PROJECT_KEY}"
+
+  # Default issue-key regex (project-specific). Kept same behaviour as existing code.
+  # Code should replace {PROJECT_KEY} with actual project key before compiling the regex.
+  issue_key_regex: "\\b{PROJECT_KEY}-(\\d+)\\b"
+
+  # Add extra issue-key patterns here. These are applied in addition to `issue_key_regex`.
+  extra_issue_key_regexes: []
+
+  # Default patterns used by the SZZ code (strings - code will compile these).
+  version_regex: "\\b\\d+\\.\\d+(?:\\.\\d+)?\\b"
+  hex_sha_regex: "\\b[0-9a-f]{7,40}\\b"
+
+  # Extra regexes that can be used by advanced SZZ heuristics (user-provided strings).
+  # Suggested examples (commented). Uncomment and adjust as needed to enable:
+  #  - "(?P<number>\\d{1,7})"                   # capture numeric references like "#1234"
+  #  - "(?P<issue>HUDSON[- ]\\d{1,7})"         # capture HUDSON-1234 or "HUDSON 1234"
+  #  - "(?P<issue>OTHERPROJ-\\d{1,7})"         # example cross-project key
+  # Notes:
+  # - Patterns are compiled with IGNORECASE when used.
+  # - Use named groups (`issue` or `number`) if you expect the loader to prefer them.
+  # - Be conservative: broad numeric patterns increase false positives.
+
+feature_extractor:
+  # Separate linked-issue regex configuration used by the feature extractor
+  # (kept separate from the SZZ section deliberately).
+  linked_issue:
+    # Pattern templates where {PROJECT_KEY} will be replaced at runtime
+    issue_key_regex: "\\b{PROJECT_KEY}-(\\d+)\\b"
+    extra_issue_key_regexes: []
+
+    # Patterns for common reference styles (only guards retained; old heuristics removed)
+    version_regex: "\\b\\d+\\.\\d+(?:\\.\\d+)?\\b"
+    hex_sha_regex: "\\b[0-9a-f]{7,40}\\b"
+
+    # Optional: a single custom regex to help extract linked issue keys from
+    # PR title/description. This is applied after direct full-key matching and
+    # before the generic "fixes #1234" fallback. Patterns may use the
+    # placeholder {PROJECT_KEY} which will be replaced at runtime.
+    # Examples:
+    #   # capture a full issue key
+    #   linked_issue_key_pattern: "(?P<issue>{PROJECT_KEY}-\\d+)"
+    #   # capture numeric id
+    #   linked_issue_key_pattern: "(?P<number>\\d{1,7})"
+    #   # combined
+    #   linked_issue_key_pattern: "(?P<issue>{PROJECT_KEY}-\\d+)|(?P<number>\\d{1,7})"
+    linked_issue_key_pattern: ""
+
+mapping:
+  # Only consider PRs with merged/closed state when mapping (keeps parity with previous pipeline behaviour)
+  only_merged: true
+
+  # How many years back a commit must be to be considered (used in "too recent" filtering). Default: 2
+  observation_period_years: 2
+
+  # Validate that a bug-introducing commit originated from the PR's branch (True by default)
+  validate_commit_origin: true
+  # If true, require the observation period before labeling a PR as buggy.
+  # Default: false (allow immediate buggy labeling when SZZ finds a bug-introducing commit)
+  require_observation_for_buggy_prs: false
+
+# Collection name templates used across the pipeline. Templates use Python
+# str.format placeholders. Common keys available when formatting:
+# - PROJECT_KEY (uppercased by callers)
+# - owner, repo (repo owner and repo name)
+naming:
+  templates:
+    issues: "Issues_{PROJECT_KEY}"
+    szz: "SZZ_{PROJECT_KEY}"
+    szz_enhanced: "SZZ_{PROJECT_KEY}_enhanced"
+    prs: "PRs_{owner}_{repo}"
+    buggy_prs: "Buggy_PRs_{owner}_{repo}"
+    non_buggy_prs: "NonBuggy_PRs_{owner}_{repo}"
+    features: "Features_{owner}_{repo}"
