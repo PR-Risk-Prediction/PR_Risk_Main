@@ -30,6 +30,12 @@
 7. [Lines come from the AST nodes](#7-lines-come-from-the-ast-nodes)
 8. [Faithfulness is harder here than it looks](#8-faithfulness-is-harder-here-than-it-looks)
 9. [Presenting the explanation to a developer](#9-presenting-the-explanation-to-a-developer)
+   - [The pipeline, end to end](#the-pipeline-end-to-end)
+   - [The explanation object](#the-explanation-object)
+   - [Selecting and grouping](#selecting-and-grouping-what-goes-in-it)
+   - [The output format is SARIF](#the-output-format-is-sarif)
+   - [How the words get written](#how-the-words-get-written-and-whether-an-llm-should-write-them)
+   - [The system prompt](#the-system-prompt-if-grounded-rendering-is-used)
    - [How the words get written, and whether an LLM should write them](#how-the-words-get-written-and-whether-an-llm-should-write-them)
 10. [Corrections to the proposal](#10-corrections-to-the-proposal)
 11. [A staged plan](#11-a-staged-plan)
@@ -63,6 +69,11 @@ apart. It is also the only configuration the library accepts.
 Which risk types, then which files and methods, then which lines where available. Process evidence
 about authors and commits is shown separately, because a reviewer cannot act on it.
 
+**What it emits.** A JSON [explanation object](#the-explanation-object), which is the contract
+between the model side and the presentation side, plus **SARIF** so GitHub renders line-level
+annotations in the diff with no custom UI. Prose comes from fixed templates. A language model is
+optional, constrained, and never allowed to add or reorder anything.
+
 **The one boundary that governs everything.** We report what the model relied on. We do not report
 what will actually break. Every wording rule in
 [Section 9](#9-presenting-the-explanation-to-a-developer) exists to hold that line.
@@ -74,6 +85,7 @@ what will actually break. Every wording rule in
 | Can it point at a line of code? | Yes. The change subtree is in the graph and every syntax node stores the lines it came from. [Section 7](#7-lines-come-from-the-ast-nodes) |
 | Is it deterministic? | No. Same input can give slightly different masks. That is measured, and there is a deterministic alternative to compare against |
 | What blocks it today? | The graph loader drops file names, so a mask cannot name what it selects. Three lines to fix. [Section 6](#6-what-a-mask-can-and-cannot-resolve-to) |
+| Does an LLM write the report? | No. Templates by default. A constrained rendering layer is specified but not built, and it may never add, reorder or invent. [Section 9](#the-system-prompt-if-grounded-rendering-is-used) |
 
 ---
 
@@ -134,20 +146,23 @@ graph TB
     RO --> HB
     RO --> HR --> OUT
 
-    subgraph EXPL["EXPLAINER — no weights of its own"]
+    subgraph EXPL["EXPLAINER -- no weights of its own"]
       W["wrap: expose ONE logit"]
       M["learn masks<br/>edge + node feature"]
-      R["resolve indices<br/>to files / methods"]
+      R["select, group, resolve"]
     end
 
     OUT -->|"per predicted type"| W
     W --> M
     M -->|"replays graph"| ENC
     M --> R
-    R --> REP["reviewer report"]
+    R --> OBJ[("explanation object<br/>JSON, the contract")]
+    OBJ --> REN["render<br/>templates"] --> REP["reviewer report"]
+    OBJ --> SAR["SARIF"] --> GH["GitHub annotations"]
 
     style EXPL fill:#fff4e6,stroke:#d9822b
     style M fill:#ffe9c9
+    style OBJ fill:#c5cae9,stroke:#3949ab
 ```
 
 Three consequences follow immediately.
@@ -996,6 +1011,198 @@ Everything above produces a set of numbers over graph elements. This section is 
 a reviewer actually reads. It is a design in its own right, and getting it wrong wastes all the
 work above.
 
+### The pipeline, end to end
+
+The step most often glossed over is the middle one. A mask is a tensor. A report is prose. Between
+them sit four distinct stages, and each has its own rules.
+
+```mermaid
+graph LR
+    M["masks<br/>edge + node feature<br/>per risk type"]
+    S["<b>1 select</b><br/>threshold, rank"]
+    G["<b>2 group</b><br/>anchor on methods,<br/>nest their AST nodes"]
+    J["<b>3 resolve</b><br/>indices to names,<br/>columns to measurements,<br/>AST nodes to line spans"]
+    O[("<b>explanation object</b><br/>JSON, the contract")]
+    R["<b>4 render</b><br/>templates"]
+    OUT["report text"]
+    SAR["SARIF"]
+
+    M --> S --> G --> J --> O
+    O --> R --> OUT
+    O --> SAR
+
+    classDef calc fill:#fff9c4,stroke:#f9a825,color:#000
+    classDef obj fill:#c5cae9,stroke:#3949ab,color:#000
+    classDef out fill:#e8f0fe,stroke:#4a76c7,color:#000
+    class M,S,G,J,R calc
+    class O obj
+    class OUT,SAR out
+```
+
+**The explanation object is the contract.** Everything before it is model-side and produces it;
+everything after it is presentation and only consumes it. That split is what makes the rendering
+rules enforceable, because "may not add anything" becomes a checkable property against a named
+structure rather than a stylistic instruction.
+
+### The explanation object
+
+One per pull request. This is the schema, and it is what the renderer, the SARIF writer, the Group D
+metrics and the developer study all read.
+
+```jsonc
+{
+  "schema_version": "1.0",
+  "pr":    { "number": 4127, "repo": "apache/kafka", "head_sha": "a1b2c3d" },
+  "model": { "checkpoint": "...", "graph_version": "6.0-ast",
+             "explainer": "GNNExplainer", "seed": 42 },
+
+  "risk_types": [
+    {
+      "type": "performance",
+      "predicted": true,
+      "probability": 0.74,          // temperature-scaled
+      "band": "High",               // ChiMerge
+      "mask": {
+        "sparsity": 0.08,           // fraction of the graph retained
+        "fidelity_plus": 0.61,      // drop when the explanation is removed
+        "fidelity_minus": 0.12,     // drop when only it is kept
+        "abstained": false          // true => findings is empty by design
+      },
+
+      "findings": [
+        {
+          "rank": 1,
+          "score": 0.83,
+          "method": {
+            "name": "method1",
+            "signature": "method1(String)",
+            "file": "src/main/java/pkg/File1.java",
+            "start_line": 80, "end_line": 120
+          },
+          "measurements": [         // from the METHOD node's feature mask
+            { "name": "cyclomatic",    "before": 4, "after": 9, "delta": 5,
+              "mask_weight": 0.91 },
+            { "name": "nesting_depth", "before": 2, "after": 3, "delta": 1,
+              "mask_weight": 0.44 }
+          ],
+          "locations": [            // from that method's AST node mask
+            { "start_line": 88, "end_line": 96, "ast_kind": "IfStatement",
+              "edit_action": "inserted", "score": 0.79 },
+            { "start_line": 92, "end_line": 92, "ast_kind": "MethodInvocation",
+              "edit_action": "inserted", "score": 0.61 }
+          ]
+        }
+      ]
+    }
+  ],
+
+  "context": [                      // the sidebar. never a finding
+    { "kind": "commit",     "score": 0.55,
+      "label": "2 of 3 commits touch files that changed together in past reverts" },
+    { "kind": "sibling_pr", "score": 0.41, "ref": 3902,
+      "label": "resembles PR #3902, which required follow-up work" }
+  ]
+}
+```
+
+Four things about this shape are deliberate.
+
+**`measurements` and `locations` come from different node types.** Measurements are read off the
+`method` node, `locations` off its `ast` nodes. Keeping them as separate arrays inside one finding
+is what lets the report say "complexity 4 to 9" and "line 88" in the same breath without pretending
+they came from the same place.
+
+**`context` sits outside `risk_types`.** Process evidence is not per risk type and is not a finding.
+The structure enforces the separation that
+[the sidebar rule](#the-sidebar-and-why-it-is-separate) argues for, so a renderer cannot accidentally
+mix them.
+
+**`abstained` is explicit, not inferred from an empty list.** An empty `findings` because the mask was
+diffuse is a different statement from an empty `findings` because nothing scored. The reviewer needs
+to be told which.
+
+**Mask quality travels with the explanation.** `sparsity` and the two fidelity numbers are carried per
+risk type, so a report can be audited after the fact and Group D can compute its metrics from the
+same artefact the reviewer saw.
+
+### Selecting and grouping what goes in it
+
+The three rules that turn masks into findings. These were previously unstated, and the middle one
+resolves a real ambiguity in the two-node-type design.
+
+#### Rule 1: findings are anchored on methods
+
+A method becomes a finding if **either** its own `method` node scores above threshold **or** any of
+its `ast` nodes does. The finding's `score` is the larger of the two.
+
+That disjunction matters because the two signals can fire independently, and both cases are
+meaningful:
+
+| Method node | Its AST nodes | Meaning | Reported as |
+|---|---|---|---|
+| high | high | the usual case | measurements and line references |
+| high | low | the method's shape matters, no single line does | measurements, `locations` empty |
+| low | high | a specific construct matters more than the method's overall shape | line references, `measurements` empty |
+
+A finding with `locations` empty is rendered as "no specific line identified within this method",
+which is honest and still actionable, because the reviewer knows which method to read.
+
+#### Rule 2: the tightest node, specified
+
+[Section 7](#7-lines-come-from-the-ast-nodes) argues for reporting the tightest high-weight node
+rather than the highest-weight one, because syntax nodes nest and a parent inherits its children's
+relevance. That was an argument, not an algorithm. The algorithm:
+
+1. Start from the AST nodes retained after mask thresholding, which PyG's `threshold_config` already
+   applies.
+2. For each retained node, if a retained child carries at least **`rho`** of the parent's score,
+   descend to that child. Default `rho = 0.8`.
+3. Stop when no child qualifies. Emit that node.
+4. Deduplicate by containment: where two emitted spans nest, keep the inner one.
+5. Cap at **`max_locations = 3`** per finding, by score.
+
+Tie-break, in order: prefer a node whose `edit_action` is not `unchanged`; then the smaller span;
+then the lower start line.
+
+`rho` and `max_locations` are parameters, and `rho` is worth a sensitivity check. Too low and every
+report bottoms out at leaf tokens; too high and it never descends past the method declaration.
+
+#### Rule 3: one line per method, not one per node
+
+Eight retained AST nodes inside one method produce **one** finding with at most three line
+references, not eight findings. Grouping happens before ranking, so the report length is bounded by
+the number of methods involved rather than by how finely the subtree was pruned.
+
+Without this rule a large refactor produces a report nobody reads.
+
+### The output format is SARIF
+
+The explainer emits **SARIF**, the Static Analysis Results Interchange Format.
+
+The reason is practical. GitHub ingests SARIF natively for code scanning, so **line-level annotations
+appear in the pull request diff with no custom UI to build**, and the same file feeds the Group D
+metrics and the developer study. One artefact, three consumers, and a published standard rather than
+a bespoke shape nobody else can read.
+
+The mapping:
+
+| Explanation object | SARIF |
+|---|---|
+| risk type | a `rule` in `tool.driver.rules`, id `prrisk/performance` and so on |
+| finding | one `result`, with `ruleId` set to the risk type |
+| band | `result.level`: `note` for Low and Moderate, `warning` for High, `error` for Critical |
+| `locations[]` | `result.locations[].physicalLocation`, with `artifactLocation.uri` and `region.startLine` / `endLine` |
+| the rendered sentence | `result.message.text` |
+| measurements, scores, probability | `result.properties`, SARIF's property bag |
+| stable identity across runs | `result.partialFingerprints`, so a re-run does not duplicate annotations |
+| `context[]` | `run.properties.context`. **SARIF has no natural home for it** |
+| `abstained` | a `result` with `ruleId` set, an empty `locations` array, and a message saying no localised evidence |
+
+Two honest constraints. **The sidebar does not map cleanly**, so it lands in a run-level property bag
+and the GitHub surface has to render it separately or not at all. And **`level` is a coarse
+projection** of a calibrated probability, so the SARIF view loses resolution that the JSON keeps.
+That is acceptable because SARIF is the delivery format and the object remains the source of truth.
+
 ### The governing constraint
 
 A reviewer gives a tool like this a few seconds before deciding whether to trust it. So the report
@@ -1097,9 +1304,8 @@ it is a measured parameter rather than a guess.
 
 ### How the words get written, and whether an LLM should write them
 
-The explainer does not produce sentences. It produces a structured object: a list of node
-positions with mask scores, resolved to file and method names, with the structural measurements
-attached and a calibrated probability per risk type. Something has to turn that into text.
+The explainer does not produce sentences. It produces
+[the explanation object](#the-explanation-object). Something has to turn that into text.
 
 There are three ways to do it, and the choice matters more than it looks.
 
@@ -1148,7 +1354,8 @@ would show that, the safe version is narrow.
 - The model receives **only** the structured explanation object. No repository access, no diff
   beyond the hunks the mask already selected, no issue text.
 - It is given a closed vocabulary and is explicitly forbidden causal wording. The phrasing table
-  in [Language rules](#language-rules) becomes part of the prompt.
+  in [Language rules](#language-rules) becomes part of the prompt, which is written out in full
+  [below](#the-system-prompt-if-grounded-rendering-is-used).
 - **It may not rank, filter, or add.** The mask decides what is important and in what order. The
   model only words it. A model that re-ranks has become a second, unevaluated model in the
   pipeline.
@@ -1164,6 +1371,85 @@ difference matters. That is a variant of D6 and costs one extra arm.
 
 Worth noting that the infrastructure already exists. The annotation pipeline runs three local
 models through Ollama, so a rendering step needs no new service and no external API.
+
+#### The templates
+
+The default renderer is a handful of fixed forms with fields slotted in. There is no cleverness here
+on purpose, and it is worth seeing how little is needed.
+
+```
+verdict     "{type} risk predicted, confidence {band}."
+no-verdict  "{type}: not flagged."
+
+finding     "{signature} in {file}, the model weighted this most."
+            + for each measurement:  "{name} {before} to {after}"
+            + for each location:     "{edit_action} {ast_kind} at line {start_line}"
+
+no-location "No specific line identified within this method."
+abstain     "{type} risk predicted. No localised evidence: the model's decision
+             draws on the change as a whole."
+context     "Context, not a finding: {label}"
+```
+
+Rendered against the object shown above, finding 1 becomes:
+
+> `method1(String)` in `src/main/java/pkg/File1.java`, the model weighted this most.
+> Cyclomatic 4 to 9, nesting depth 2 to 3. Inserted IfStatement at line 88, inserted
+> MethodInvocation at line 92.
+
+Mechanical, and every token in it is traceable to a field. That traceability is the point, and it is
+what the next part checks against.
+
+#### The system prompt, if grounded rendering is used
+
+Written out here so the constraint can be reviewed rather than described. **Nothing is built against
+it yet**; this is the specification for the optional second arm of D6.
+
+```text
+You render a pre-computed explanation into prose. You do not analyse code and you
+do not form opinions about it.
+
+INPUT
+  A JSON explanation object. It is the only information available to you. You have
+  no repository access and no other context.
+
+RULES
+  1. Report only what is in the object. Never introduce a finding, file, method,
+     line number or measurement that does not appear in it.
+  2. Never reorder, merge or omit findings. The order in the object is the order
+     of your output.
+  3. Never generate a number. Copy every figure verbatim from the object.
+  4. Describe what the model relied on. Never state or imply that code is
+     defective, will fail, is unsafe, or should be changed.
+  5. For the model's behaviour use only: relied on, weighted, drew on, pointed at.
+  6. Do not speculate about cause, consequence, severity, or how to fix anything.
+  7. If a field is absent, say nothing about it. Do not infer it.
+  8. If findings is empty and abstained is true, output only the abstain sentence.
+
+NEVER USE
+  causes, will cause, leads to, results in, breaks, is buggy, vulnerable,
+  insecure, dangerous, unsafe, degrades, will slow, should fix, needs fixing,
+  problematic, poor quality
+
+OUTPUT
+  One short paragraph per finding, in order. Plain text. No headings, no
+  markdown, no preamble, no closing summary.
+```
+
+**The prompt is not the safeguard.** A prompt is a request, and a model can decline it silently. The
+safeguard is the check that runs afterwards:
+
+1. Extract every number, file path and identifier from the generated text.
+2. Assert each appears in the source object.
+3. Assert no term from the NEVER USE list appears.
+4. Assert the count and order of findings match the object.
+
+Anything failing any check is discarded, and the templated sentence is used for that item. The
+templated version is generated every time regardless and is what Group D measures, so a rendering
+failure degrades the prose and never the evaluation.
+
+Worth noting the infrastructure already exists. The annotation pipeline runs three local models
+through Ollama, so this needs no new service and no external API.
 
 #### Where MCP fits, and where it does not
 
@@ -1366,9 +1652,11 @@ the design happen first.
 | **2** | Add commit SHAs to the builder | 1 | Rides on the rebuild that method nodes need anyway |
 | **3** | Fidelity harness — `fidelity`, `unfaithfulness`, random-mask floor | 1 | Build the measuring stick before the thing being measured |
 | **4** | Per-risk-type adapter and class-conditional masks | risk head exists | The class-conditional design proper |
-| **5** | Resolution and report rendering (Layers 0–1) | 0, 2, 4 | First artefact anyone outside the team can read |
+| **5a** | Emit the [explanation object](#the-explanation-object): select, group, resolve | 0, 2, 4 | The contract everything downstream reads. Nothing can be built before it exists |
+| **5b** | Templated renderer and SARIF writer | 5a | First artefact anyone outside the team can read, and GitHub annotations for free |
 | **6** | PGExplainer as amortised, deterministic comparison | 3 | Turns D4 from a problem statement into a result |
 | **7** | Line resolution from `ast` node masks | `ast` nodes exist | Turns a selected syntax node into a line span and an edit action |
+| **8** *(optional)* | Grounded rendering, per [the prompt](#the-system-prompt-if-grounded-rendering-is-used) | 5b, and D6 showing templates are too rigid | Better prose without giving up traceability |
 
 **Stage 1 is the one to do next.** It needs no risk types, no code nodes, no annotation — just
 the current model and one stored graph. It answers, in an afternoon, the three questions that could
