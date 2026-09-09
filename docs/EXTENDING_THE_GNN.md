@@ -28,6 +28,7 @@
    - [Multi-label, not multi-class](#the-label-is-a-vector-of-four-independent-yesno-answers)
    - [`Non-risky` is not a fifth output](#non-risky-is-not-a-fifth-output)
    - [Why train the binary head at all?](#two-questions-that-turn-out-to-be-one-question)
+   - [The two axes](#the-two-axes)
    - [Where the resolved PRs attach, and imbalance](#where-the-resolved-prs-should-attach-and-how-to-handle-imbalance)
    - [Should the two heads be forced to agree?](#should-the-two-heads-be-forced-to-agree)
    - [One round, in order](#one-round-in-order)
@@ -1059,11 +1060,20 @@ constraint  = -torch.log(1 - p_none + 1e-8).mean()
 
 This penalises the model for predicting all-zeros on a PR that SZZ says caused a defect, without
 claiming to know *which* label should fire. It is the multi-label form of a partial-label loss, it
-applies to the large majority of buggy PRs (everything not yet queried), and it costs no annotation.
+applies to the large majority of buggy PRs, and it costs no annotation.
 
-Treat it as an **ablation, not a commitment** — it inherits SZZ's precision, so if SZZ's false
-positives are common it will push the model toward over-predicting. It belongs in the sensitivity
-study alongside λ, not in the default configuration until measured.
+> **Do not use it.** The premise is false once process risk is accounted for. SZZ saying a PR is
+> buggy is fully expressed by the coarse head being 1, and it implies **nothing at all** about the
+> risk vector. A PR can be genuinely defect-inducing for process reasons with no code risk type
+> applying, in which case all-zeros is the *correct* answer and this term would train the model to
+> invent a type that is not there. See [the two axes](#the-two-axes).
+>
+> An earlier draft kept it as an ablation on the weaker ground that it inherits SZZ's precision. That
+> caveat was about false positives. The real objection is that the constraint is wrong even when SZZ
+> is right.
+>
+> It is recorded here rather than deleted because it looks obviously correct on first reading, and
+> the reason it is not deserves to be on the record.
 
 Total loss for a batch is then just the two added together, with a weight on the second:
 
@@ -1620,9 +1630,13 @@ coupled is what resolves both.
 > free negatives out?
 
 The coupling is this. **If the risk head gets the free negatives, it can answer the coarse question
-by itself and the binary head becomes nearly redundant as a predictor. If it does not, the risk head
-has almost no negatives, and the binary head becomes essential.** So there are two coherent designs
-here, not one design with a redundant part.
+by itself and the binary head becomes nearly redundant as a gate. If it does not, the risk head has
+almost no negatives, and the binary head becomes essential.** So there are two coherent designs here,
+not one design with a redundant part.
+
+Read "as a gate" strictly. Even under Design 1 the binary head is not redundant as a *predictor*,
+because it is the only output that can fire on process signal, and the four risk types cannot express
+that at all. See [the two axes](#the-two-axes).
 
 | | **Design 1**, free negatives go to the risk head | **Design 2**, risk head trains on annotated rows only |
 |---|---|---|
@@ -1673,11 +1687,19 @@ two readings and both matter: a risk outside the four-type taxonomy, or a risk h
 that region. It is the same signal as the all-zero golden-set rows described under the risks below,
 arriving from the model instead of from an annotator.
 
-So the honest summary is that **the binary head earns its place mainly as a training device, and
-secondarily as a better-calibrated coarse score.** It is not needed as a gate. That is a weaker claim
-than the earlier draft implied, and it should be stated that way, because a reviewer who works out
-the redundancy unaided will trust the rest of the argument less for the document not having noticed
-it.
+**4. It is the only channel that can express process risk.** This is the strongest
+prediction-time reason and an earlier draft of this document missed it entirely, which made the
+binary head look more redundant than it is.
+
+The four risk types are all properties of code. A change that is risky because of who wrote it, how
+it was assembled, or what it resembles cannot be expressed by any of them. The coarse head can,
+because process features reach it and SZZ supervises it. Remove the coarse head and that entire
+class of prediction becomes inexpressible, not merely worse estimated. See
+[the two axes](#the-two-axes).
+
+So the honest summary is that **the binary head is not redundant at prediction time.** It is a
+training device, a better-calibrated coarse score, and the sole carrier of process risk. Only the
+first of those was clear in an earlier draft.
 
 ### Should the two heads be forced to agree?
 
@@ -1737,18 +1759,69 @@ So: a **weighted, ablatable term**, scoped to unqueried buggy rows, with the wei
 in the sensitivity study. Weight zero means full independence. A large weight approaches a soft
 cascade. Somewhere between is likely best, and it is measurable rather than something to argue about.
 
-#### At prediction time, disagreement is an output, not an error
+#### At prediction time the two heads answer different questions
 
-If the binary head says risky and no risk type fires, the honest report is **"risky, no type
-identified"**, not a correction of one head by the other.
+An earlier draft treated "coarse head says risky, no risk type fires" as a deficiency, reading it as
+either a gap in the taxonomy or an under-trained risk head. **That framing was wrong**, and correcting
+it changes what the two heads are for.
 
-That state is informative rather than embarrassing. It has two readings, and both are worth knowing
-about: the change carries a risk outside the four-type taxonomy, or the risk head is under-trained in
-that region. It is also the same signal as an all-zero golden-set row, arriving from the model rather
-than from an annotator, and the proportion of PRs landing in it is a number worth reporting.
+There is a third reading, and it is the common one: **the change is genuinely risky for reasons that
+are not properties of the code.** A first-time contributor, an author with a weak prior track record
+in this area, a change that resembles past work which needed rework. These are the classical
+just-in-time defect prediction signals, most of that literature is built on them, and the inherited
+binary model works largely because of them.
 
-The reverse case, no coarse risk but a type fires, is the revision case above. Report it, and let C3
-measure how often such reversals turn out to be right.
+The four risk types cannot express any of that. `Bug`, `Security`, `Performance` and
+`Maintainability` all describe **what is wrong with the code**. Process risk describes **why this
+change warrants more attention**. Those are different questions, so they belong on different outputs.
+
+### The two axes
+
+| | Question | Supervised by | Can fire on |
+|---|---|---|---|
+| **Coarse head** | How much concern does this change warrant? | SZZ, tens of thousands of labels | process **or** code |
+| **Risk head** | If there is code risk, what kind? | golden set and oracle, hundreds of labels | code only |
+
+Four states follow, and each is a complete answer rather than a degraded one:
+
+| Coarse | Risk types | Reading | What the reviewer does |
+|---|---|---|---|
+| low | none | routine change | normal review |
+| high | one or more | located code risk | read these methods |
+| **high** | **none** | **process risk** | **allocate more review time. There is no line to look at** |
+| low | one or more | a code pattern without overall concern | worth a look, low priority |
+
+The third row is the one the design was missing, and its action is different **in kind**. Not "look
+here" but "spend more of the review budget here", which is what defect prediction was always for.
+
+#### Why process risk is not a fifth label
+
+The obvious alternative is to add `Process Risk` as a fifth output on the risk head. It should not be
+done, for a reason that settles it: **there would be no ground truth for it.**
+
+The golden set carries four categories, assigned by annotators from the evidence in a follow-up
+issue report. No Jira issue has ever said that a change broke because its author was new. SZZ cannot
+produce the label either. A fifth output would therefore be trained by nothing.
+
+The coarse head, by contrast, already has the labels and already fires on process features. Process
+risk is not a missing category. It is the coarse head's answer standing on its own.
+
+#### What this does to the all-zero golden-set rows
+
+[The risks section](#the-honest-risks) notes that the golden set contains rows where SZZ traced a
+defect but annotators found no risk type among the four, and treats them as evidence about taxonomy
+coverage.
+
+Under the two-axis reading those rows have a specific predicted identity: **they should be the
+process-risk population.** That is testable and nearly free. Score them with the coarse head and
+inspect the process share of the mask. If they come out process-dominated, the two-axis model is
+supported by data we already hold. If they do not, the taxonomy really is missing a code category and
+that is worth knowing before annotating at scale.
+
+#### The reverse case
+
+No coarse risk but a type fires is the revision case discussed above. Report it, and let C3 measure
+how often such reversals turn out to be right.
 
 ### Where the resolved PRs should attach, and how to handle imbalance
 
