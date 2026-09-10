@@ -19,12 +19,13 @@
 3. [Data collection, step 2](#3-data-collection-step-2)
 4. [Data collection, step 3](#4-data-collection-step-3)
 5. [Graph construction](#5-graph-construction)
-6. [Annotation and active learning](#6-annotation-and-active-learning)
-7. [Model training](#7-model-training)
-8. [Inference](#8-inference)
-9. [GitHub plugin](#9-github-plugin)
-10. [What changed from the seniors' methodology](#10-what-changed-from-the-seniors-methodology)
-11. [Architectural and evolutionary features, the deferred decision](#11-architectural-and-evolutionary-features-the-deferred-decision)
+6. [Active learning and model training](#6-active-learning-and-model-training)
+7. [The three training phases](#7-the-three-training-phases)
+8. [Explainability](#8-explainability)
+9. [Inference](#9-inference)
+10. [GitHub plugin](#10-github-plugin)
+11. [What changed from the seniors' methodology](#11-what-changed-from-the-seniors-methodology)
+12. [Architectural and evolutionary features, the deferred decision](#12-architectural-and-evolutionary-features-the-deferred-decision)
 
 ---
 
@@ -218,7 +219,7 @@ graph LR
 ## 5. Graph construction
 
 Our step in their slide 34 slot. Theirs collects architectural metrics, which was never built and is
-discussed in [Section 11](#11-architectural-and-evolutionary-features-the-deferred-decision).
+discussed in [Section 12](#12-architectural-and-evolutionary-features-the-deferred-decision).
 
 ```mermaid
 graph LR
@@ -327,76 +328,94 @@ with an honest description.
 
 ---
 
-## 6. Annotation and active learning
+## 6. Active learning and model training
 
-New. Their slides have no counterpart.
-
-```mermaid
-graph LR
-    SZZ[["SZZ<br/>labels"]]
-    FREE["Non-risky<br/>free, never queried"]
-    POOL[("Candidate<br/>pool")]
-    GOLD[("Golden<br/>set")]
-    TRAIN[["Risk-type<br/>training set"]]
-    MODEL["Risk<br/>model"]
-    SELECT["Select the most<br/>uncertain PRs"]
-    ORACLE["LLM oracle,<br/>human escalation"]
-
-    SZZ -->|"no defect"| FREE --> TRAIN
-    SZZ -->|"defect traced"| POOL
-    GOLD --> TRAIN --> MODEL
-    POOL --> SELECT
-    MODEL -->|"uncertainty"| SELECT
-    SELECT --> ORACLE
-    ORACLE -->|"agreed labels"| TRAIN
-    ORACLE -->|"disagreed"| POOL
-
-    classDef store fill:#c5cae9,stroke:#3949ab,color:#000
-    classDef free fill:#a5d6a7,stroke:#2e7d32,color:#000
-    classDef new fill:#ffcc80,stroke:#e65100,color:#000
-    class POOL,GOLD store
-    class FREE,TRAIN free
-    class MODEL,SELECT,ORACLE new
-```
-
-- **SZZ supplies the whole negative class for free.** Those PRs are never queried, so most of the
-  training set costs no annotation.
-- Only PRs with a traced defect are paid for, which is why this costs no more to annotate than a
-  two-stage design would.
-- Disagreed PRs return to the pool once, then escalate to a human rather than looping.
-
----
-
-## 7. Model training
-
-Their slide 35. Theirs shows three phases meaning three models. Ours shows three phases of training
-one model.
+New. Their slides have no counterpart. This is the slide where both heads have to be visible, because
+SZZ's own judgement, buggy or not, is only expressible through the coarse head. The risk head sees
+the non-defect PRs too, but as all-zero risk vectors rather than as a coarse label.
 
 ```mermaid
 graph LR
     G[("Stored<br/>graphs")]
     ENC["Shared<br/>encoder"]
-    RO["Readout"]
-    HB["Binary head<br/>risky or not"]
-    HR["Risk head<br/>4 risk types"]
+    RO["Readout<br/>per node type"]
+    HB(("Coarse head<br/>how much concern<br/>process or code"))
+    SZZ[["SZZ labels<br/>every collected PR"]]
+    FREE["Non-risky<br/>free, never queried"]
+    GOLD[("Golden<br/>set")]
 
     G --> ENC --> RO
     RO --> HB
-    RO --> HR
+    SZZ ==>|"all of them, both branches"| HB
+    SZZ -->|"no defect"| FREE
 
-    PA["<b>A</b> Pre-train<br/>on SZZ labels"]
-    PB["<b>B</b> Freeze encoder,<br/>train risk head<br/>each round"]
-    PC["<b>C</b> Joint<br/>fine-tune"]
-    PA --> PB --> PC
+    subgraph LOOP["Active learning loop"]
+      direction LR
+      TRAIN[["Risk-type<br/>training set"]]
+      HR(("Risk head<br/>which code risk"))
+      SELECT["Select the most<br/>uncertain PRs"]
+      ORACLE["LLM oracle,<br/>human escalation"]
+      POOL[("Candidate<br/>pool")]
+
+      TRAIN -->|"model training"| HR
+      HR -->|"uncertainty"| SELECT
+      POOL --> SELECT --> ORACLE
+      ORACLE -->|"agreed labels,<br/>all-zero included"| TRAIN
+      ORACLE -->|"disagreed"| POOL
+    end
+
+    RO --> HR
+    FREE --> TRAIN
+    GOLD --> TRAIN
+    SZZ -->|"defect traced"| POOL
 
     classDef inherited fill:#90b8e0,stroke:#1a4a7a,color:#000
     classDef changed fill:#a5d6a7,stroke:#2e7d32,color:#000
     classDef new fill:#ffcc80,stroke:#e65100,color:#000
     classDef store fill:#c5cae9,stroke:#3949ab,color:#000
-    class ENC,HB inherited
-    class RO changed
-    class HR,PA,PB,PC new
-    class G store
+    class ENC,HB,SZZ inherited
+    class RO,FREE changed
+    class HR,TRAIN,SELECT,ORACLE new
+    class G,POOL,GOLD store
+```
+
+- **The coarse head is where the cheap labels get in.** Tens of thousands of SZZ labels reach the
+  encoder through it, on both branches, and the risk head never sees them as risk types.
+- **SZZ supplies the whole negative class for free.** Those PRs are never queried, so most of the
+  risk-type training set costs no annotation.
+- Only PRs with a traced defect are paid for, which is why this costs no more to annotate than a
+  two-stage design would.
+- **The oracle is allowed to return all four labels off.** A defect-traced PR can carry no code risk
+  type at all, and that is a real answer rather than a failed query. Those rows are what we expect
+  the coarse head to explain as process risk
+  ([EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#what-this-does-to-the-all-zero-golden-set-rows)).
+- Disagreed PRs return to the pool once, then escalate to a human rather than looping.
+
+---
+
+## 7. The three training phases
+
+Their slide 35. Theirs shows three phases meaning three models. Ours shows three phases of training
+one model, so this diagram carries only what changes between them.
+
+```mermaid
+graph LR
+    PA["<b>A</b> Pre-train<br/>encoder and coarse head<br/>on SZZ labels"]
+    PB["<b>B</b> Encoder frozen,<br/>risk head retrained<br/>every round"]
+    PC["<b>C</b> Joint fine-tune,<br/>both heads, once"]
+    PA --> PB --> PC
+
+    NA["everything trainable.<br/>This is the only phase that<br/>sees all the coarse labels"]
+    NB["only the small head moves,<br/>so one round costs seconds"]
+    NC["the coarse head stays on<br/>as an auxiliary task"]
+    PA -.- NA
+    PB -.- NB
+    PC -.- NC
+
+    classDef new fill:#ffcc80,stroke:#e65100,color:#000
+    classDef note fill:#f5f5f5,stroke:#999,color:#000
+    class PA,PB,PC new
+    class NA,NB,NC note
 ```
 
 - The risk head is **multi-label**, four independent outputs. A PR may carry several risk types at
@@ -405,10 +424,112 @@ graph LR
   small head, in seconds rather than hours.
 - The **readout pools each node type separately**, so an AST node reaches the classifier however
   deep it sits, and hundreds of AST nodes cannot swamp a handful of process nodes.
+- The coarse head is kept through Phase C rather than dropped, both as an auxiliary task and because
+  it is the only output that can express process risk at prediction time.
 
 ---
 
-## 8. Inference
+## 8. Explainability
+
+Their slide 36 pairs GNNExplainer with a language model. We keep both, in a different arrangement:
+GNNExplainer runs **per head**, and the language model is downstream of a fixed structure rather
+than in place of one.
+
+```mermaid
+graph TB
+    G[("PR graph<br/>pr, commit, file, author,<br/>method, ast")]
+    ENC["Shared encoder"]
+    HB(("Coarse head"))
+    HR(("Risk head<br/>4 independent outputs"))
+
+    CO["<b>Concern</b> HIGH<br/>always explained"]
+    P1["Performance<br/>predicted"]
+    P2["Maintainability<br/>predicted"]
+    P0["Security, Bug<br/>below threshold<br/>no mask learned"]
+
+    G --> ENC
+    ENC --> HB --> CO
+    ENC --> HR
+    HR --> P1
+    HR --> P2
+    HR --> P0
+
+    MC["mask for<br/>concern"]
+    M1["mask for<br/>performance"]
+    M2["mask for<br/>maintainability"]
+    CO --> MC
+    P1 --> M1
+    P2 --> M2
+
+    subgraph GX["GNNExplainer, one run per mask"]
+      direction TB
+      L1["Penalty 1<br/>how many gates are left on"]
+      L2["Penalty 2<br/>push each gate to 0 or 1"]
+      K["A gate from 0 to 1 on every<br/>edge and every node feature"]
+      KEEP["Turn gates off while the masked<br/>prediction stays where it was"]
+      L1 --> K
+      L2 --> K
+      K --> KEEP
+    end
+
+    MC --> GX
+    M1 --> GX
+    M2 --> GX
+
+    RC["<b>Concern</b><br/>71% process, 29% code<br/>first contribution, resembles #3902"]
+    R1["<b>Performance</b><br/>File1.java method1()<br/>loop added, complexity 4 to 9"]
+    R2["<b>Maintainability</b><br/>File2.java method3()<br/>method length 45 to 55"]
+    KEEP --> RC
+    KEEP --> R1
+    KEEP --> R2
+
+    OBJ[("Explanation object<br/>JSON, the contract")]
+    RC --> OBJ
+    R1 --> OBJ
+    R2 --> OBJ
+
+    TPL["Templates<br/>always produced"]
+    LLM["Optional: an LLM rewrites the<br/>template. It may not add,<br/>reorder or invent"]
+    CHK{"Is every name and number<br/>already in the object?"}
+    REP[/"Reviewer report<br/>and SARIF for GitHub"/]
+
+    OBJ --> TPL --> REP
+    TPL --> LLM --> CHK
+    CHK -->|"pass"| REP
+    CHK -->|"fail, the template is used"| REP
+
+    classDef inherited fill:#90b8e0,stroke:#1a4a7a,color:#000
+    classDef new fill:#ffcc80,stroke:#e65100,color:#000
+    classDef store fill:#c5cae9,stroke:#3949ab,color:#000
+    classDef off fill:#f5f5f5,stroke:#999,color:#000
+    classDef io fill:#e1f5d8,stroke:#4a7c2f,color:#000
+    class ENC,HB inherited
+    class HR,CO,P1,P2,MC,M1,M2,L1,L2,K,KEEP,RC,R1,R2,TPL,LLM,CHK new
+    class G,OBJ store
+    class P0 off
+    class REP io
+```
+
+- **Two heads, so two explanations, on every pull request.** The coarse head is masked whether or not
+  a risk type fires. A weak prior track record and a maintainability problem can be true at once, and
+  a reviewer needs both.
+- **The concern explanation reports a split**, the share of retained mask weight sitting on process
+  node types against code node types. It says in one number whether to go and read code or to book
+  more review time.
+- Risk types below threshold get **no mask at all**, which is why the greyed box has no arrow leaving
+  it.
+- **The explanation object is the contract.** Everything to its left is model side and produces it;
+  everything to its right only consumes it. That is what makes "the renderer may not add anything" a
+  checkable property rather than a style note.
+- **The language model is optional, downstream, and verified.** Templates are produced in every case
+  and are what the evaluation measures. If the checked rewrite fails, the template ships. Reasoning
+  in [Section 11](#11-what-changed-from-the-seniors-methodology).
+- If this is too dense at slide size, the cut is **at the explanation object**: masks on one slide,
+  words on the next.
+
+---
+
+## 9. Inference
 
 Their slide 36, with the ATD box removed and the explanation path changed.
 
@@ -417,11 +538,12 @@ graph LR
     PRIN["Incoming<br/>pull request"]
     EX["Query and<br/>extract"]
     GB["Build the<br/>graph"]
-    MOD["Risk model"]
-    EXP["Explainer<br/>one mask per<br/>predicted risk type"]
-    OUT["Risk types with<br/>located explanations"]
+    MOD["Risk model<br/>two heads"]
+    EXP["Explainer<br/>1 mask for concern,<br/>1 per predicted risk type"]
+    OUT["Concern, with its evidence<br/>split, plus any located<br/>code risk types"]
 
     PRIN --> EX --> GB --> MOD
+    MOD -->|"concern, always"| EXP
     MOD -->|"predicted types"| EXP
     EXP --> OUT
     MOD -->|"risk score"| OUT
@@ -434,17 +556,20 @@ graph LR
     class PRIN,EXP,OUT new
 ```
 
-- **One mask per predicted risk type.** Two risk types may point at two different parts of the same
-  change, so a single mask would blend them.
+- **One mask per predicted risk type, plus one for concern.** Two risk types may point at two
+  different parts of the same change, so a single mask would blend them, and the concern mask answers
+  a different question from all of them.
 - Because AST nodes are in the graph and each stores the lines it was parsed from, a mask resolves to
   a line span and the edit action that produced it.
-- Risk types below threshold get no mask at all.
-- The report is **rendered from templates**, not written by a language model. Reasoning in
-  [Section 10](#10-what-changed-from-the-seniors-methodology).
+- Risk types below threshold get no mask at all. The coarse head is masked every time.
+- **High concern with no risk type is a verdict, not a gap.** Its action is "allocate more review
+  time", and it carries no line number because none exists for it.
+- The report is **rendered from templates**, with an optional checked language-model pass. Reasoning
+  in [Section 11](#11-what-changed-from-the-seniors-methodology).
 
 ---
 
-## 9. GitHub plugin
+## 10. GitHub plugin
 
 Their slide 37, kept as a real deliverable.
 
@@ -473,7 +598,7 @@ graph LR
 
 ---
 
-## 10. What changed from the seniors' methodology
+## 11. What changed from the seniors' methodology
 
 Ten changes. The first four are the ones worth spending time on in the talk.
 
@@ -482,7 +607,7 @@ Ten changes. The first four are the ones worth spending time on in the talk.
 | 1 | Multi-class, one label per PR | Multi-label, four independent outputs | The golden set has four categories and permits several per PR |
 | 2 | Cascade: binary model, then a risk model on what it flags | One shared encoder, two heads | A cascade's recall is capped by its first stage, and its second stage never sees a non-risky example |
 | 3 | ATD quantifier as step 5 | Dropped | Outside the four research questions |
-| 4 | Explainer is GNNExplainer plus an LLM | GNNExplainer plus templates | See below |
+| 4 | Explainer is GNNExplainer plus an LLM | GNNExplainer plus templates, with an optional checked LLM pass | See below |
 | 5 | AST folded in as flat features | AST enters the graph as nodes, under a method node | Counts cannot express arrangement, and syntax nodes are what make line-level explanation possible |
 | 6 | Readout not discussed | Per-type pooling, settled first | AST depth is not knowable in advance, so no fixed hop count can be correct |
 | 7 | No annotation step in the methodology | Annotation and active learning is a first-class step | It is the dominant cost and the subject of RQ1 |
@@ -521,6 +646,22 @@ The merged design also costs no more to annotate. In both designs the only thing
 risk type of PRs with a traced defect. The difference is that the merged risk head additionally sees
 the free negatives, so it can learn where the boundary lies instead of having it drawn upstream.
 
+### On change 2, the second head is not just a gate
+
+One point is easy to miss and changes what the second head is for. All four risk types describe
+what is wrong with the **code**. A change that warrants attention because its author is new, has a
+weak prior track record, or is repeating work that needed rework cannot be expressed by any of them.
+
+The coarse head can, because the process features reach it and SZZ supervises it. So the two heads
+are two **axes**, not two stages: how much concern, and what kind of code risk. High concern with no
+risk type is a complete answer whose action is more review time, and it is what a cascade would have
+had to discard. Full argument in
+[EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#the-two-axes).
+
+We do not add process risk as a fifth label, and the reason settles it: there is no ground truth for
+it. The four categories come from annotators reading follow-up issue reports, and no issue report
+says a change broke because its author was new.
+
 ### On change 4, why not a language model for the report
 
 Their slide 36 shows GNNExplainer plus an LLM producing human-readable explanations. We keep the
@@ -544,6 +685,14 @@ not rank, filter or add anything. Numbers are inserted rather than generated, an
 every name and value in the output appears in the source. The templated version is produced in every
 case and is what the evaluation measures.
 
+That compromise is the box on the right of the [explainability diagram](#8-explainability), and it is
+worth being precise about why it is safe there. The prompt is not the safeguard, because a prompt is
+a request a model can quietly decline. The safeguard is the check that runs after: every number, path
+and identifier in the generated text must already appear in the explanation object, no forbidden term
+may appear, and the count and order of findings must match. Anything that fails is thrown away and
+the template ships instead. The language model is therefore downstream of a fixed structure rather
+than in place of one, which is the difference from their slide.
+
 ### What we keep from their plan without change
 
 Worth saying explicitly, so the presentation does not read as a list of corrections.
@@ -558,7 +707,7 @@ against the pull request's own creation date.
 
 ---
 
-## 11. Architectural and evolutionary features, the deferred decision
+## 12. Architectural and evolutionary features, the deferred decision
 
 Their slide 34 collects five things from the repository. None of it was built, and it is left out of
 the diagrams above. This section is the discussion of whether to build it.
