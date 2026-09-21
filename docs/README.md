@@ -1,6 +1,6 @@
 # `docs/` — analysis and design
 
-Nine documents. They fall into two groups, and the distinction matters when reading them.
+Eleven documents. They fall into two groups, and the distinction matters when reading them.
 
 **Analysis of the inherited code.** Written while reading the previous team's implementation, to
 work out what it actually does rather than what its README claims. A secondary source: accurate on
@@ -18,6 +18,7 @@ attached, not descriptions of existing code.
 | `FEATURE_EXTRACTION.md` | All 134 features by group, label provenance, leakage controls, measured data-quality rates, and what code-level features would add |
 | `GNN_ARCHITECTURE.md` | The inherited graph and model. Node types, edge types, features, how the diff reaches the model, and four limitations worth knowing |
 | `MULTI_LABEL_PIPELINE.md` | The risk-type labelling pipeline: taxonomy, active learning, LLM oracle, consensus, and the gaps that stop it running |
+| `TAXONOMY_PROVENANCE_ANALYSIS.md` | Where the four risk types came from, what justifies them, and what the corpus can actually support. Answers the evaluator's taxonomy question with measurements |
 
 ## Design for our work
 
@@ -28,6 +29,7 @@ attached, not descriptions of existing code.
 | `METHODOLOGY_DIAGRAMS.md` | Mermaid diagrams for the proposal, mirroring the previous team's slide structure, plus what changed and why |
 | `GNN_VARIANT_STUDY_AND_FIGURES.md` | The convolution comparison we are missing, and figure sources |
 | `LITREVIEW_INSIGHT5_EXPLAINABILITY.md` | Literature review material on explainability, with verified citations |
+| `PR_Risk_Taxonomy_Research_Guide.md` | Proposed process for deriving and validating the risk taxonomy. Read alongside `TAXONOMY_PROVENANCE_ANALYSIS.md`, which corrects parts of it |
 
 ## Where to start
 

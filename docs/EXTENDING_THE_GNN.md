@@ -195,26 +195,55 @@ neighbourhood, discard the rest."* That insight survives if you change which two
 
 | | Paper | Our adaptation |
 |---|---|---|
-| Tree A | buggy version of the file | file **before** the PR (parent commit) |
-| Tree B | fixed version of the file | file **after** the PR (merge commit) |
+| Tree A | buggy version of the file | file at **`merge-base(main, pr_head)`** |
+| Tree B | fixed version of the file | file at the **PR head commit**, which is `commits[-1].sha` |
 | Mismatched nodes | what the fix touched | **what the PR touched** |
 | Available at prediction time? | ❌ no | ✅ yes |
 
-Both versions of a file at a PR's boundary are available from the local clones you already have
-under `repos/` — PyDriller's `ModifiedFile` exposes `source_code` and `source_code_before` directly,
-and it is already a dependency of the data-collection repo. No GitHub API calls, no rate limits, and
-crucially **complete parseable files** rather than the truncated diff fragment the current
-`file` node embeds.
+Everything downstream — pruning, node-type encoding, changed-node flags, GNN — then works unchanged.
+You lose nothing except the ability to say "this is the exact fix footprint", which you never had at
+inference anyway.
 
-Everything downstream — Louvain pruning, node-type encoding, changed-node flags, GNN — then works
-unchanged. You lose nothing except the ability to say "this is the exact fix footprint", which you
-never had at inference anyway.
+> ### Corrected 2026-09-14, after checking against the data
+>
+> An earlier draft of this section named the two sides **"parent commit"** and **"merge commit"**, and
+> said both were available from the local clones through PyDriller. **Both claims were wrong.** The
+> table above is the corrected version. Full evidence in
+> [impl/AST_DATA_AVAILABILITY.md](impl/AST_DATA_AVAILABILITY.md).
+>
+> **The merge commit is the wrong anchor.** It does not exist when a pull request is opened, which is
+> exactly when the model has to run, so training on it is train and serve skew. It also folds in
+> changes made in response to review, which is the thing we are trying to predict ahead of. Measured
+> on Kafka, **40% of pull requests have no `merge_commit_sha` at all**: it is null for every CLOSED
+> and every OPEN pull request, and OPEN is the inference case.
+>
+> **The parent of the first commit is also wrong.** It is where the contributor branched, which for a
+> long-lived branch can be far behind the base, so the diff would sweep in everyone else's work.
+> 32 of 800 sampled pull requests also have a commit list that is not ordered by date, because rebases
+> rewrite author dates, so "first" and "last" by date are not reliable.
+>
+> **The local clones cannot serve the PR side.** A default clone fetches `refs/heads/*` and
+> `refs/tags/*`. Kafka squash merges almost everything, only 42 of the last 2,000 commits on `trunk`
+> have more than one parent, so PR commits never become ancestors of main and the clone has never seen
+> them. Verified on eight squash-merged pull requests: the squash commit is present and the head
+> commit is missing, eight times out of eight. PyDriller traverses that same clone, so it cannot
+> expose `source_code_before` for a commit the clone does not contain.
+>
+> **What does work.** `refs/pull/N/head` survives the merge whatever the strategy, and resolves to
+> exactly the `commits[-1].sha` already stored in MongoDB, verified on five squash-merged pull
+> requests. One `git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'` per repository makes
+> every PR commit local, after which `git merge-base` and `git show` give both sides with no API calls
+> and no rate limits. The original paragraph's conclusion, that this is free and local, survives. Only
+> the route to it changes.
 
 Two smaller adaptations worth noting:
 
 - **Java and Scala, not Python.** Python's `ast` cannot parse this corpus. You need `tree-sitter`
-  (multi-language, error-tolerant), `javalang`, or JavaParser/Spoon via a JVM subprocess. Scala
-  support is thinner everywhere — check coverage against how many PRs actually touch `.scala`.
+  (multi-language, error-tolerant), `javalang`, or JavaParser/Spoon via a JVM subprocess.
+  **Measured: Scala is 28% of the changed JVM files**, 16,590 rows against 43,163 Java, so it is too
+  large to drop. That rules out `javalang`, which is Java only, and it rules out official GumTree as
+  a universal differ, since GumTree ships no Scala frontend. `tree-sitter` has maintained Java and
+  Scala grammars with prebuilt wheels and is the only option that covers both.
 - **LDA concepts are optional.** The current graph already embeds identifier-bearing text with
   CodeBERT. Re-using CodeBERT on the node's identifier span is probably a better modern substitute
   for the paper's 2021 LDA topics, and avoids maintaining a topic model.
@@ -418,7 +447,7 @@ complexity with `lizard`, not estimated.
 
 ### 5.1 The running example
 
-A PR modifies one method. Before (parent commit):
+A PR modifies one method. Before (at the merge base):
 
 ```java
 class Cache {
@@ -428,7 +457,7 @@ class Cache {
 }
 ```
 
-After (merge commit) — the PR adds an eviction check:
+After (at the PR head) — the PR adds an eviction check:
 
 ```java
 class Cache {
@@ -2068,8 +2097,8 @@ Each stage is independently useful and gives a go/no-go signal.
 | Stage | Work | Decision it informs |
 |---|---|---|
 | **0** | Reproduce the current binary result on one project. Record AUC/F1/recall as the baseline. | Nothing is comparable without this |
-| **1** | Extract per-file structural metrics with PyDriller + lizard (complexity/nloc/token_count before & after, `changed_methods`) — **no parser needed**, both are already dependencies. Append to the `file` node vector. Retrain. | Does *any* structural signal help? Cheapest possible test |
-| **2** | Add a real parser (tree-sitter/javalang). Implement GumTree-style diff between `source_code_before` and `source_code`, plus Louvain pruning. Summarise each pruned subtree into the `file` vector. | Does the paper's *pruned* representation beat plain metrics? |
+| **1** | Extract per-file structural metrics with PyDriller + lizard (complexity/nloc/token_count before & after, `changed_methods`) — **no parser needed**, both are already dependencies. Needs the `refs/pull` fetch of [§3](#the-fix-re-anchor-the-diff-on-the-prs-own-change) first, otherwise the clone cannot see the PR commits. Append to the `file` node vector. Retrain. | Does *any* structural signal help? Cheapest possible test |
+| **2** | Add a real parser (**tree-sitter**, which is the only one covering Scala, see [§3](#the-fix-re-anchor-the-diff-on-the-prs-own-change)). Implement the changed-node marking of [§5.4](#54-building-the-graph) between the two sides, plus the deterministic pruning of [§5.4.1](#541-pruning-is-deterministic), **not** Louvain. Summarise each pruned subtree into the `file` vector. | Does the paper's *pruned* representation beat plain metrics? |
 | **3** | Add the `method` node type ([§5.2](#52-the-two-new-node-types)) with `part_of` edges. Ablate with and without, mirroring the sibling-PR ablation already in the repo. | Does a separate node beat concatenation onto `file`? |
 | **4** | Add the **4-output** multi-label head alongside the binary one, with a per-label `[batch, 4]` mask. Seed the all-zeros rows free from SZZ, then run active learning in the frozen-encoder phase B ([§6](#6-labels-and-active-learning--the-objection-that-decides-it)). Needs the label pipeline rebuilt first ([§9](#9-the-data-engineering-blocker)). | The actual project goal |
 | **4b** | **Fix the readout first** ([§5.5](#55-the-readout-and-why-depth-is-no-longer-the-question)): per-type pooling instead of root-only. Grid over readout × `L` ∈ {2,3} × mean/max. Cheap, no new graph building. | Can code nodes reach the classifier at all? Must be settled before stage 5 is interpretable |
@@ -2083,8 +2112,14 @@ continuing is justified.
 
 Stage 1 is the one to do first and is genuinely cheap: `ModifiedFile.complexity`, `.nloc`,
 `.token_count`, `.methods_before`, `.changed_methods` come free from PyDriller, `lizard` ships a Java
-frontend, and neither needs a new dependency or a network call. If stage 1 moves no metric at all,
-that is important evidence *before* committing to stages 2–5.
+frontend, and neither is a new dependency. Both are already pinned, PyDriller in `requirements.txt`
+and `lizard==1.21.0` in `requirements-graph.txt`. If stage 1 moves no metric at all, that is important
+evidence *before* committing to stages 2–5.
+
+The one correction to the earlier draft is that stage 1 is **not** free of network calls. PyDriller
+reads a local clone, and the clone does not contain the PR commits until `refs/pull` has been fetched
+([§3](#the-fix-re-anchor-the-diff-on-the-prs-own-change)). That is one fetch per repository, paid
+once, and after it stage 1 really is offline.
 
 ---
 

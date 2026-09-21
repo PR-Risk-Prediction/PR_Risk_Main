@@ -11,6 +11,10 @@ reported result stays honest.
 Full detail with file and line citations is in `docs/PIPELINE.md` §15,
 `docs/FEATURE_EXTRACTION.md` §11 and `docs/MULTI_LABEL_PIPELINE.md` §11.
 
+Issues 1 to 23 were found by reading the code. Issues 24 to 26 were found later by measuring against
+the live database, and are listed in their own table because two of them would rank near the top of
+the first one. Numbering is append-only so that references from the component READMEs stay valid.
+
 ## Priority
 
 Ordered by how much damage each can do while looking like nothing is wrong.
@@ -40,6 +44,30 @@ Ordered by how much damage each can do while looking like nothing is wrong.
 | 21 | Stale numeric column names in the selection preprocessor | Three `author_*` features pass through unscaled while their renamed originals are skipped, distorting the L1 logistic regression and the distance-based diversity step | `Multi-Label-pipeline/uncertainty_selection/config.py:37-43` |
 | 22 | The prompt truncation guard makes over-long prompts longer | On overflow it adds a `truncation_notice` key and re-serialises | `Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py:149-153` |
 | 23 | No retry on LLM failure | One transient timeout costs a PR its consensus | `Multi-Label-pipeline/llm_oracle_labeling/` |
+
+## Found by measurement, not by reading
+
+Added 2026-09-14 during the AST data-availability study. Every row here was verified against
+`prism_kafka_test`, not inferred from the code. Evidence and method in
+[docs/impl/AST_DATA_AVAILABILITY.md](docs/impl/AST_DATA_AVAILABILITY.md).
+
+| # | Issue | Effect | Where |
+|---|---|---|---|
+| 24 | The PR-level file list keeps the **first** commit's row for each filename, including its `blob_url` | The graph builder fetches that URL and embeds the result with CodeBERT, so **every file embedding describes an intermediate state of the file rather than what the PR proposes**. On a 22-commit PR that can be a completely different file. Verified on six PRs where a file was touched more than once: first commit every time. The per-commit rows under `commits[].files[]` are correct, so the fix is a re-aggregation, not a re-fetch | `HeterogeneousGraphBuilding/prepare_prs_with_files.py:268` |
+| 25 | **37% of PRs in `PRs_With_Files_*` have no file data at all** | 2,594 of 6,993 Kafka PRs have an empty or absent `files` array, so they silently contribute nothing downstream. Root cause not established. Candidates are rate-limit failures during the original run, unreachable commits, and the 14 MB document guard | `HeterogeneousGraphBuilding/prepare_prs_with_files.py` |
+| 26 | `previous_filename` is dropped for renamed files | 1,419 Kafka rows have `status == "renamed"` and **none** carries the old path, so the before-side version cannot be located. A rename then reads as a pure addition, which fabricates a large false edit script, or gets discarded. The field is already present in the API response being parsed | `HeterogeneousGraphBuilding/dual_api_fetcher.py:242-250` |
+
+**Two things that turned out to be fine**, recorded so they are not re-investigated:
+
+- **Squash merges are handled in the mapping.** `Mapping/pr_commit_mapper.py` joins SZZ commits to PRs
+  on `$or: [commits.sha, merge_commit_sha]`. Sampling 600 bug-introducing commits, **46.8% match only
+  through `merge_commit_sha`**, so without that arm roughly half the buggy label set would vanish.
+- **GitHub still serves PR commits after a squash.** `refs/pull/N/head` survives and resolves to the
+  `commits[-1].sha` we already store.
+
+One open question raised by the same sampling: **30.5% of bug-introducing commits match no PR at
+all.** Candidates are direct pushes to main, PRs outside the collected window, and issue 11's
+100-commit page limit. Not investigated.
 
 ## README claims that are not true of the code
 
