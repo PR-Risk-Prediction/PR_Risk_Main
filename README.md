@@ -443,7 +443,7 @@ Start with [docs/README.md](docs/README.md), which indexes all nine and suggests
 Also at the root:
 
 - [ATTRIBUTION.md](ATTRIBUTION.md) — what came from where, with commit SHAs
-- [KNOWN_ISSUES.md](KNOWN_ISSUES.md) — 23 inherited bugs we deliberately did not fix, ordered by how
+- [KNOWN_ISSUES.md](KNOWN_ISSUES.md) — 26 inherited bugs we deliberately did not fix, ordered by how
   much damage each does while looking like nothing is wrong
 
 **If a run finishes with zero buggy PRs, read issue 1 first.** The Jira REST path stores JSON where

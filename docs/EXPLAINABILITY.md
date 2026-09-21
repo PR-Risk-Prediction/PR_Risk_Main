@@ -30,6 +30,14 @@
 7. [Lines come from the AST nodes](#7-lines-come-from-the-ast-nodes)
 8. [Faithfulness is harder here than it looks](#8-faithfulness-is-harder-here-than-it-looks)
 9. [Presenting the explanation to a developer](#9-presenting-the-explanation-to-a-developer)
+   - [The pipeline, end to end](#the-pipeline-end-to-end)
+   - [The explanation object](#the-explanation-object)
+   - [Selecting and grouping](#selecting-and-grouping-what-goes-in-it)
+   - [The output format is SARIF](#the-output-format-is-sarif)
+   - [Two axes, so two explanations](#two-axes-so-two-explanations)
+   - [Author-derived evidence](#author-derived-evidence-the-object-holds-it-policy-decides-what-is-shown)
+   - [How the words get written](#how-the-words-get-written-and-whether-an-llm-should-write-them)
+   - [The system prompt](#the-system-prompt-if-grounded-rendering-is-used)
    - [How the words get written, and whether an LLM should write them](#how-the-words-get-written-and-whether-an-llm-should-write-them)
 10. [Corrections to the proposal](#10-corrections-to-the-proposal)
 11. [A staged plan](#11-a-staged-plan)
@@ -63,6 +71,11 @@ apart. It is also the only configuration the library accepts.
 Which risk types, then which files and methods, then which lines where available. Process evidence
 about authors and commits is shown separately, because a reviewer cannot act on it.
 
+**What it emits.** A JSON [explanation object](#the-explanation-object), which is the contract
+between the model side and the presentation side, plus **SARIF** so GitHub renders line-level
+annotations in the diff with no custom UI. Prose comes from fixed templates. A language model is
+optional, constrained, and never allowed to add or reorder anything.
+
 **The one boundary that governs everything.** We report what the model relied on. We do not report
 what will actually break. Every wording rule in
 [Section 9](#9-presenting-the-explanation-to-a-developer) exists to hold that line.
@@ -74,6 +87,7 @@ what will actually break. Every wording rule in
 | Can it point at a line of code? | Yes. The change subtree is in the graph and every syntax node stores the lines it came from. [Section 7](#7-lines-come-from-the-ast-nodes) |
 | Is it deterministic? | No. Same input can give slightly different masks. That is measured, and there is a deterministic alternative to compare against |
 | What blocks it today? | The graph loader drops file names, so a mask cannot name what it selects. Three lines to fix. [Section 6](#6-what-a-mask-can-and-cannot-resolve-to) |
+| Does an LLM write the report? | No. Templates by default. A constrained rendering layer is specified but not built, and it may never add, reorder or invent. [Section 9](#the-system-prompt-if-grounded-rendering-is-used) |
 
 ---
 
@@ -131,23 +145,27 @@ graph TB
     OUT["Security 0.81<br/>Performance 0.74<br/>Bug 0.12<br/>Maint. 0.09"]
 
     G --> ENC --> RO
-    RO --> HB
+    RO --> HB --> CO["risky 0.68"]
     RO --> HR --> OUT
 
-    subgraph EXPL["EXPLAINER — no weights of its own"]
+    subgraph EXPL["EXPLAINER -- no weights of its own"]
       W["wrap: expose ONE logit"]
       M["learn masks<br/>edge + node feature"]
-      R["resolve indices<br/>to files / methods"]
+      R["select, group, resolve"]
     end
 
+    CO -->|"always, 1 mask"| W
     OUT -->|"per predicted type"| W
     W --> M
     M -->|"replays graph"| ENC
     M --> R
-    R --> REP["reviewer report"]
+    R --> OBJ[("explanation object<br/>JSON, the contract")]
+    OBJ --> REN["render<br/>templates"] --> REP["reviewer report"]
+    OBJ --> SAR["SARIF"] --> GH["GitHub annotations"]
 
     style EXPL fill:#fff4e6,stroke:#d9822b
     style M fill:#ffe9c9
+    style OBJ fill:#c5cae9,stroke:#3949ab
 ```
 
 Three consequences follow immediately.
@@ -215,6 +233,13 @@ that pull request's graph, repeated for each predicted risk type.
 The graphs are small, tens to hundreds of nodes, so this is affordable. But it is a different order
 of cost from a cached lookup, and it is why explanation time is now reported as its own row in the
 experimental plan's cost table rather than folded into inference time.
+
+**And it is one mask more than the obvious count.** The coarse head is explained on every pull
+request, not only the ones where no risk type fires, because it is the only output that can carry
+process risk ([two axes](#two-axes-so-two-explanations)). So the per-PR count is `1 + (number of
+predicted risk types)`. On a PR with a single predicted type that is close to a doubling. The cost
+table should carry the coarse mask as its own line rather than averaging it away, since it is the
+one mask that is paid on every pull request including the ones the model clears.
 
 ---
 
@@ -483,16 +508,23 @@ over the evidence for an *absence*, on a label that is a deterministic function 
 question "why is this PR not risky at all?" is answered by the coarse head instead, which is a
 proper binary classifier and can be explained as one.
 
-How much that matters depends on which of the two designs in
-[EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#two-questions-that-turn-out-to-be-one-question) is
-chosen, and the explanation component should be built so that either works:
+**The coarse head is explained on every pull request.** Not on request, and not only when no risk
+type fires. It is the sole carrier of process risk
+([EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#the-two-axes)), so leaving it unexplained would ship a
+whole class of verdict with no reasoning attached. This holds under either of the two designs in
+[EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#two-questions-that-turn-out-to-be-one-question), which
+differ in how much the coarse head decides, not in whether it needs explaining:
 
 | | Coarse head at prediction time | What the explainer targets |
 |---|---|---|
-| **Design 1**, risk head gets the free negatives | mostly redundant as a gate | the four risk outputs. The coarse head is explained only if a reviewer asks about the overall verdict |
-| **Design 2**, risk head trains on annotated rows only | required | the coarse head is explained routinely, because it is what decides whether anything is flagged |
+| **Design 1**, risk head gets the free negatives | not a gate, but still the process axis | the coarse head **and** every predicted risk output |
+| **Design 2**, risk head trains on annotated rows only | a gate as well as the process axis | the same, and the coarse mask additionally explains why anything was flagged |
 
-The wrapper in the next block is indifferent to this. It selects one output from one head, so
+An earlier draft made the coarse explanation conditional on the design and on a reviewer asking.
+That was written before process risk had anywhere to live. See
+[Two axes, so two explanations](#two-axes-so-two-explanations).
+
+The wrapper in the next block is indifferent to all of this. It selects one output from one head, so
 pointing it at the coarse head instead of a risk output is a change of argument, not of code.
 
 **`binary_classification` is an honest description once wrapped, not a workaround.** Each of the
@@ -996,6 +1028,238 @@ Everything above produces a set of numbers over graph elements. This section is 
 a reviewer actually reads. It is a design in its own right, and getting it wrong wastes all the
 work above.
 
+### The pipeline, end to end
+
+The step most often glossed over is the middle one. A mask is a tensor. A report is prose. Between
+them sit four distinct stages, and each has its own rules.
+
+```mermaid
+graph LR
+    M["masks<br/>edge + node feature<br/>per risk type"]
+    S["<b>1 select</b><br/>threshold, rank"]
+    G["<b>2 group</b><br/>anchor on methods,<br/>nest their AST nodes"]
+    J["<b>3 resolve</b><br/>indices to names,<br/>columns to measurements,<br/>AST nodes to line spans"]
+    O[("<b>explanation object</b><br/>JSON, the contract")]
+    R["<b>4 render</b><br/>templates"]
+    OUT["report text"]
+    SAR["SARIF"]
+
+    M --> S --> G --> J --> O
+    O --> R --> OUT
+    O --> SAR
+
+    classDef calc fill:#fff9c4,stroke:#f9a825,color:#000
+    classDef obj fill:#c5cae9,stroke:#3949ab,color:#000
+    classDef out fill:#e8f0fe,stroke:#4a76c7,color:#000
+    class M,S,G,J,R calc
+    class O obj
+    class OUT,SAR out
+```
+
+**The explanation object is the contract.** Everything before it is model-side and produces it;
+everything after it is presentation and only consumes it. That split is what makes the rendering
+rules enforceable, because "may not add anything" becomes a checkable property against a named
+structure rather than a stylistic instruction.
+
+### The explanation object
+
+One per pull request. This is the schema, and it is what the renderer, the SARIF writer, the Group D
+metrics and the developer study all read.
+
+```jsonc
+{
+  "schema_version": "1.0",
+  "pr":    { "number": 4127, "repo": "apache/kafka", "head_sha": "a1b2c3d" },
+  "model": { "checkpoint": "...", "graph_version": "6.0-ast",
+             "explainer": "GNNExplainer", "seed": 42 },
+
+  // ---- axis 1: how much concern, and where the concern comes from ----
+  "verdict": {
+    "coarse_probability": 0.68,     // temperature-scaled
+    "band": "High",
+    "state": "process_risk",        // located_code_risk | process_risk |
+                                    // code_pattern_only | routine | abstain
+    "evidence_split": {             // shares of retained coarse-mask weight
+      "process": 0.71,              // author, commit, sibling_pr node types
+      "code": 0.29                  // file, method, ast node types
+    },
+    "mask": { "sparsity": 0.11, "fidelity_plus": 0.55,
+              "fidelity_minus": 0.14, "abstained": false },
+    "overlap_with_risk_masks": {    // reuses D3's machinery, see the cross-check
+      "performance": 0.12           // Jaccard over retained nodes
+    }
+  },
+
+  // ---- axis 2: if there is code risk, what kind and where ----
+  "risk_types": [
+    {
+      "type": "performance",
+      "predicted": true,
+      "probability": 0.74,          // temperature-scaled
+      "band": "High",               // ChiMerge
+      "mask": {
+        "sparsity": 0.08,           // fraction of the graph retained
+        "fidelity_plus": 0.61,      // drop when the explanation is removed
+        "fidelity_minus": 0.12,     // drop when only it is kept
+        "abstained": false          // true => findings is empty by design
+      },
+
+      "findings": [
+        {
+          "rank": 1,
+          "score": 0.83,
+          "method": {
+            "name": "method1",
+            "signature": "method1(String)",
+            "file": "src/main/java/pkg/File1.java",
+            "start_line": 80, "end_line": 120
+          },
+          "measurements": [         // from the METHOD node's feature mask
+            { "name": "cyclomatic",    "before": 4, "after": 9, "delta": 5,
+              "mask_weight": 0.91 },
+            { "name": "nesting_depth", "before": 2, "after": 3, "delta": 1,
+              "mask_weight": 0.44 }
+          ],
+          "locations": [            // from that method's AST node mask
+            { "start_line": 88, "end_line": 96, "ast_kind": "IfStatement",
+              "edit_action": "inserted", "score": 0.79 },
+            { "start_line": 92, "end_line": 92, "ast_kind": "MethodInvocation",
+              "edit_action": "inserted", "score": 0.61 }
+          ]
+        }
+      ]
+    }
+  ],
+
+  // ---- process evidence. context when code findings exist, the whole
+  //      explanation when they do not. never a code finding either way ----
+  "process_evidence": [
+    { "kind": "author",     "score": 0.71,
+      "raw": { "feature": "author_prior_bug_rate", "value": 0.34 },   // internal only
+      "label": "the contributor's earlier changes in this area have needed follow-up more often than usual" },
+    { "kind": "commit",     "score": 0.55,
+      "raw": { "feature": "commits_touching_reverted_files", "value": 2 },
+      "label": "2 of 3 commits touch files that changed together in past reverts" },
+    { "kind": "sibling_pr", "score": 0.41, "ref": 3902,
+      "raw": { "feature": "sibling_similarity", "value": 0.88 },
+      "label": "resembles PR #3902, which required follow-up work" }
+  ]
+}
+```
+
+Six things about this shape are deliberate.
+
+**`verdict` and `risk_types` are separate top-level keys, because they answer different questions.**
+Nesting the coarse result inside `risk_types` as a fifth entry would say that process risk is a kind
+of code risk. It is not, and there is no ground truth that would let it be trained as one
+([why](EXTENDING_THE_GNN.md#why-process-risk-is-not-a-fifth-label)).
+
+**`measurements` and `locations` come from different node types.** Measurements are read off the
+`method` node, `locations` off its `ast` nodes. Keeping them as separate arrays inside one finding
+is what lets the report say "complexity 4 to 9" and "line 88" in the same breath without pretending
+they came from the same place.
+
+**`process_evidence` sits outside `risk_types`, and is never a code finding.** Process evidence is
+not per risk type, and it has no file, no line and no fix. The structure enforces the separation that
+[the sidebar rule](#the-sidebar-rule-and-when-it-is-suspended) argues for, so a renderer cannot
+accidentally mix them. What varies is prominence, not category.
+
+**`raw` is present in the internal serialisation and absent from the shared one.** Group D needs the
+feature values to compute faithfulness; a reviewer does not need a named colleague's numeric bug
+rate. The two serialisations are the same object with one field family stripped, which is why the
+policy is enforceable rather than advisory. See
+[Author-derived evidence](#author-derived-evidence-the-object-holds-it-policy-decides-what-is-shown).
+
+**`abstained` is explicit, not inferred from an empty list.** An empty `findings` because the mask was
+diffuse is a different statement from an empty `findings` because nothing scored. The reviewer needs
+to be told which.
+
+**Mask quality travels with the explanation.** `sparsity` and the two fidelity numbers are carried per
+risk type, so a report can be audited after the fact and Group D can compute its metrics from the
+same artefact the reviewer saw.
+
+### Selecting and grouping what goes in it
+
+The three rules that turn masks into findings. These were previously unstated, and the middle one
+resolves a real ambiguity in the two-node-type design.
+
+#### Rule 1: findings are anchored on methods
+
+A method becomes a finding if **either** its own `method` node scores above threshold **or** any of
+its `ast` nodes does. The finding's `score` is the larger of the two.
+
+That disjunction matters because the two signals can fire independently, and both cases are
+meaningful:
+
+| Method node | Its AST nodes | Meaning | Reported as |
+|---|---|---|---|
+| high | high | the usual case | measurements and line references |
+| high | low | the method's shape matters, no single line does | measurements, `locations` empty |
+| low | high | a specific construct matters more than the method's overall shape | line references, `measurements` empty |
+
+A finding with `locations` empty is rendered as "no specific line identified within this method",
+which is honest and still actionable, because the reviewer knows which method to read.
+
+#### Rule 2: the tightest node, specified
+
+[Section 7](#7-lines-come-from-the-ast-nodes) argues for reporting the tightest high-weight node
+rather than the highest-weight one, because syntax nodes nest and a parent inherits its children's
+relevance. That was an argument, not an algorithm. The algorithm:
+
+1. Start from the AST nodes retained after mask thresholding, which PyG's `threshold_config` already
+   applies.
+2. For each retained node, if a retained child carries at least **`rho`** of the parent's score,
+   descend to that child. Default `rho = 0.8`.
+3. Stop when no child qualifies. Emit that node.
+4. Deduplicate by containment: where two emitted spans nest, keep the inner one.
+5. Cap at **`max_locations = 3`** per finding, by score.
+
+Tie-break, in order: prefer a node whose `edit_action` is not `unchanged`; then the smaller span;
+then the lower start line.
+
+`rho` and `max_locations` are parameters, and `rho` is worth a sensitivity check. Too low and every
+report bottoms out at leaf tokens; too high and it never descends past the method declaration.
+
+#### Rule 3: one line per method, not one per node
+
+Eight retained AST nodes inside one method produce **one** finding with at most three line
+references, not eight findings. Grouping happens before ranking, so the report length is bounded by
+the number of methods involved rather than by how finely the subtree was pruned.
+
+Without this rule a large refactor produces a report nobody reads.
+
+### The output format is SARIF
+
+The explainer emits **SARIF**, the Static Analysis Results Interchange Format.
+
+The reason is practical. GitHub ingests SARIF natively for code scanning, so **line-level annotations
+appear in the pull request diff with no custom UI to build**, and the same file feeds the Group D
+metrics and the developer study. One artefact, three consumers, and a published standard rather than
+a bespoke shape nobody else can read.
+
+The mapping:
+
+| Explanation object | SARIF |
+|---|---|
+| risk type | a `rule` in `tool.driver.rules`, id `prrisk/performance` and so on |
+| finding | one `result`, with `ruleId` set to the risk type |
+| band | `result.level`: `note` for Low and Moderate, `warning` for High, `error` for Critical |
+| `locations[]` | `result.locations[].physicalLocation`, with `artifactLocation.uri` and `region.startLine` / `endLine` |
+| the rendered sentence | `result.message.text` |
+| measurements, scores, probability | `result.properties`, SARIF's property bag |
+| stable identity across runs | `result.partialFingerprints`, so a re-run does not duplicate annotations |
+| `verdict` | a `result` under rule `prrisk/concern`, with no `locations`, carrying the band and the evidence split in `properties` |
+| `process_evidence[]` | `result.properties.evidence` on that verdict result, **rendered labels only, never `raw`** |
+| `abstained` | a `result` with `ruleId` set, an empty `locations` array, and a message saying no localised evidence |
+
+Three honest constraints. **A location-less result is a second-class citizen in the GitHub UI**, so
+the process verdict appears in the code-scanning list but not as a diff annotation, since there is no
+line to annotate. That is the correct behaviour and a presentational limitation at the same time; a
+PR-comment surface would show it better, and is worth considering if process verdicts turn out to be
+common. **`level` is a coarse projection** of a calibrated probability, so the SARIF view loses
+resolution the JSON keeps. And **only the shared serialisation is ever written to SARIF**, because a
+SARIF file is an artefact that travels; `raw` author fields must not be in it.
+
 ### The governing constraint
 
 A reviewer gives a tool like this a few seconds before deciding whether to trust it. So the report
@@ -1045,27 +1309,119 @@ That sentence is only possible because both halves of the method node's feature 
 interpretability argument is the strongest justification for carrying the measurements at all, and
 experiment B5 is what decides whether they earn their place on prediction grounds too.
 
-### The sidebar, and why it is separate
+### Two axes, so two explanations
 
-The graph contains author nodes, commit nodes and similar-past-PR nodes. Masks will select them,
-sometimes strongly — process signal is genuinely predictive, which is the whole reason the
-inherited model works.
+The model has two heads and they answer different questions
+([EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#the-two-axes)). The coarse head says how much concern a
+change warrants, and it can fire on **process** signal or on code. The risk head says what kind of
+**code** risk there is, when there is one.
 
-**But a reviewer cannot act on it.** "This author has opened few prior PRs in this project" is not
-a defect to fix; it is a statement about a person. Rendered in the same list as
-`method1()`, it reads as an accusation and invites precisely the wrong response.
+So the explainer runs on **both heads, on every pull request**:
 
-So: two visually distinct regions, stated as a design rule.
+```
+1 mask on the coarse head        ->  why is this flagged at all
+1 mask per predicted risk type   ->  what kind of code risk, and where
+```
 
-| Region | Contains | Framing |
+**Not only when no risk type fires.** The two axes coexist. An author with a weak prior track record
+in this area can also have introduced a maintainability problem, and those are two separate things a
+reviewer needs to be told. Making the coarse explanation conditional on the risk head staying silent
+would hide the process signal in exactly the cases where the PR carries both.
+
+#### The evidence split
+
+The coarse mask lands on some mix of node types, and that mix is itself an answer. It reduces to one
+number:
+
+```
+process share =   retained coarse-mask weight on  author, commit, sibling_pr
+                ------------------------------------------------------------
+                          total retained coarse-mask weight
+```
+
+Reported on the verdict as, for instance, **"concern is 71% process, 29% code"**. It tells a reviewer
+in one glance whether to go and read code or to book more review time, and it is computed from a mask
+we are producing anyway.
+
+Two cautions. The split is a **share of mask weight, not a share of causation**, so it inherits every
+limit in [§12](#12-the-honest-difficulties) and should be worded as "the model drew mostly on"
+rather than "the risk is mostly". And it is only meaningful when the coarse mask is
+concentrated: on a diffuse mask the ratio is arithmetic over noise, so it is suppressed under the
+same sparsity threshold that triggers [abstention](#the-abstain-case-is-three-way).
+
+#### Cross-checking the two masks
+
+Both heads mask the same graph, so comparing the two retained sets costs almost nothing and says
+something a single mask cannot:
+
+| Coarse mask points at | Risk mask points at | Reading |
 |---|---|---|
-| **Main** | files, methods, lines | "look here" |
-| **Sidebar** | author, commits, similar past PRs | "context — this change resembles others that needed rework" |
+| `method1` | `method1` | corroboration. Both heads located the same code |
+| author, commits | `method1` | two different stories. Overall concern is process, the code issue is separate and smaller |
+| `method1` | nothing fired | a code signal the four-type taxonomy does not cover. Worth logging as taxonomy evidence |
+| author, commits | nothing fired | the clean process-risk case |
 
-Nothing in the sidebar gets an action, a severity, or a colour that implies one. If the sidebar
-dominates the mask for a given PR, the honest report is that the model's verdict rests on process
-signal rather than on the code — which is useful information about the *prediction*, and should be
-said plainly rather than disguised as a code finding.
+The machinery already exists. This is D3's mask-overlap computation applied to a different pair, so
+it is one extra call rather than a new experiment. The overlap is carried in the object as
+`verdict.overlap_with_risk_masks`.
+
+### The sidebar rule, and when it is suspended
+
+The graph contains author, commit and similar-past-PR nodes. Masks select them, sometimes strongly,
+because process signal is genuinely predictive. That is the whole reason the inherited model works.
+
+**When a code finding exists, process evidence is context.** "This author has opened few prior PRs in
+this project" is not a defect to fix; it is a statement about a person. Rendered in the same list as
+`method1()`, it reads as an accusation and invites the wrong response.
+
+| Region | Contains | Verb |
+|---|---|---|
+| **Findings** | files, methods, lines | "look here" |
+| **Context** | author, commits, similar past PRs | "this change resembles others that needed rework" |
+
+**When no code finding exists, the demotion is suspended, because the process evidence is then the
+entire explanation.** An earlier draft stated the rule unconditionally. That was written when the
+design had nowhere for process risk to live, and it would leave a reviewer holding a confident
+verdict with the reasoning deliberately greyed out.
+
+Suspended does not mean promoted into the findings list. It means process evidence gets its own
+section with **its own action verb**, which is not "look here" but "allocate more review time".
+Prominence scales with the process share above. It never acquires a line number, a severity that
+implies a defect, or a suggested fix, because none of those exist for it.
+
+### Author-derived evidence: the object holds it, policy decides what is shown
+
+At inference the author is known, so "high prior bug rate" is a statement about a named colleague
+displayed to their reviewer. That needs a policy. The policy belongs in the presentation layer, not
+in what gets computed, so that the same artefact can serve a reviewer and an evaluation.
+
+**The object carries the raw evidence.** Feature names, values, mask weights, all of it, in the
+`raw` fields. Group D needs them to compute faithfulness, and an artefact that has already been
+filtered cannot be audited.
+
+**Rendering applies a phrasing policy.** The default reports the **property of the change, not a
+judgement of the person**:
+
+| Raw evidence in the object | Default rendering |
+|---|---|
+| `author_prior_bug_rate = 0.34`, weight 0.71 | "the contributor's earlier changes in this area have needed follow-up more often than usual" |
+| `author_is_first_pr = 1`, weight 0.63 | "this is a first contribution to this project" |
+| `author_is_core_contributor = 0`, weight 0.44 | "the contributor works mainly in other parts of the codebase" |
+| sibling PR 3902, weight 0.41 | "this change resembles PR #3902, which required follow-up work" |
+
+Same signal, same ordering, same weights. Only the framing changes.
+
+**The gate is at serialisation, not only at rendering.** If the object ships as JSON or SARIF beside
+the report, then a policy applied in the renderer is bypassed by anyone who opens the file. So there
+are two serialisations of one object:
+
+| | Contains | Who reads it |
+|---|---|---|
+| **internal** | everything, `raw` included | our metrics, experiments, error analysis |
+| **shared** | `raw` stripped from `process_evidence`, rendered `label` retained | the reviewer report, SARIF, the developer study |
+
+Without that split the policy is decorative. With it, the default is conservative and the raw view
+stays available to us, which is what makes both auditable.
 
 ### Language rules
 
@@ -1082,7 +1438,23 @@ the model did, never what the code will do.
 The last row is the one people skip. A raw probability invites over-reading; a band tied to
 measured accuracy on the held-out set is a claim that can be checked.
 
-### The abstain case
+### The abstain case is three-way
+
+With two axes there are three outcomes where there used to be two, and only the last is an
+abstention:
+
+| Code findings | Process evidence | Report |
+|---|---|---|
+| present | either | findings, with process evidence as context |
+| none | concentrated | **process verdict**, with its own action and no line numbers |
+| none | diffuse | **abstain** |
+
+Only the third row is a genuine "we cannot say". Collapsing the middle row into it, which an earlier
+draft did by treating any empty findings list as an abstention, throws away a complete and useful
+answer. The `verdict.state` field in the object records which of these applies, so the renderer does
+not have to re-derive it from empty arrays.
+
+The third row is what the rest of this section is about.
 
 Sometimes the mask stays diffuse: faithfulness is only reachable while retaining most of the graph,
 which means the model's decision was distributed and there is no small part to point at.
@@ -1097,9 +1469,8 @@ it is a measured parameter rather than a guess.
 
 ### How the words get written, and whether an LLM should write them
 
-The explainer does not produce sentences. It produces a structured object: a list of node
-positions with mask scores, resolved to file and method names, with the structural measurements
-attached and a calibrated probability per risk type. Something has to turn that into text.
+The explainer does not produce sentences. It produces
+[the explanation object](#the-explanation-object). Something has to turn that into text.
 
 There are three ways to do it, and the choice matters more than it looks.
 
@@ -1148,7 +1519,8 @@ would show that, the safe version is narrow.
 - The model receives **only** the structured explanation object. No repository access, no diff
   beyond the hunks the mask already selected, no issue text.
 - It is given a closed vocabulary and is explicitly forbidden causal wording. The phrasing table
-  in [Language rules](#language-rules) becomes part of the prompt.
+  in [Language rules](#language-rules) becomes part of the prompt, which is written out in full
+  [below](#the-system-prompt-if-grounded-rendering-is-used).
 - **It may not rank, filter, or add.** The mask decides what is important and in what order. The
   model only words it. A model that re-ranks has become a second, unevaluated model in the
   pipeline.
@@ -1164,6 +1536,101 @@ difference matters. That is a variant of D6 and costs one extra arm.
 
 Worth noting that the infrastructure already exists. The annotation pipeline runs three local
 models through Ollama, so a rendering step needs no new service and no external API.
+
+#### The templates
+
+The default renderer is a handful of fixed forms with fields slotted in. There is no cleverness here
+on purpose, and it is worth seeing how little is needed.
+
+```
+concern     "Concern: {band}. The model drew {process_pct}% on process signal
+             and {code_pct}% on the code."
+process     "No specific code location identified. Allocate more review time:
+             {label}"
+
+verdict     "{type} risk predicted, confidence {band}."
+no-verdict  "{type}: not flagged."
+
+finding     "{signature} in {file}, the model weighted this most."
+            + for each measurement:  "{name} {before} to {after}"
+            + for each location:     "{edit_action} {ast_kind} at line {start_line}"
+
+no-location "No specific line identified within this method."
+abstain     "{type} risk predicted. No localised evidence: the model's decision
+             draws on the change as a whole."
+context     "Context, not a finding: {label}"
+```
+
+Rendered against the object shown above, finding 1 becomes:
+
+> `method1(String)` in `src/main/java/pkg/File1.java`, the model weighted this most.
+> Cyclomatic 4 to 9, nesting depth 2 to 3. Inserted IfStatement at line 88, inserted
+> MethodInvocation at line 92.
+
+and the verdict line above it becomes:
+
+> Concern: High. The model drew 71% on process signal and 29% on the code.
+
+On a PR in the process-risk state, where `risk_types` is empty, the same object renders as:
+
+> Concern: High. The model drew 88% on process signal and 12% on the code.
+> No specific code location identified. Allocate more review time: this is a first contribution to
+> this project, and the change resembles PR #3902, which required follow-up work.
+
+Mechanical, and every token in all three is traceable to a field. That traceability is the point, and
+it is what the next part checks against. Note that the third example contains no file, no line and no
+suggested fix, which is correct rather than incomplete: none exist for this verdict.
+
+#### The system prompt, if grounded rendering is used
+
+Written out here so the constraint can be reviewed rather than described. **Nothing is built against
+it yet**; this is the specification for the optional second arm of D6.
+
+```text
+You render a pre-computed explanation into prose. You do not analyse code and you
+do not form opinions about it.
+
+INPUT
+  A JSON explanation object. It is the only information available to you. You have
+  no repository access and no other context.
+
+RULES
+  1. Report only what is in the object. Never introduce a finding, file, method,
+     line number or measurement that does not appear in it.
+  2. Never reorder, merge or omit findings. The order in the object is the order
+     of your output.
+  3. Never generate a number. Copy every figure verbatim from the object.
+  4. Describe what the model relied on. Never state or imply that code is
+     defective, will fail, is unsafe, or should be changed.
+  5. For the model's behaviour use only: relied on, weighted, drew on, pointed at.
+  6. Do not speculate about cause, consequence, severity, or how to fix anything.
+  7. If a field is absent, say nothing about it. Do not infer it.
+  8. If findings is empty and abstained is true, output only the abstain sentence.
+
+NEVER USE
+  causes, will cause, leads to, results in, breaks, is buggy, vulnerable,
+  insecure, dangerous, unsafe, degrades, will slow, should fix, needs fixing,
+  problematic, poor quality
+
+OUTPUT
+  One short paragraph per finding, in order. Plain text. No headings, no
+  markdown, no preamble, no closing summary.
+```
+
+**The prompt is not the safeguard.** A prompt is a request, and a model can decline it silently. The
+safeguard is the check that runs afterwards:
+
+1. Extract every number, file path and identifier from the generated text.
+2. Assert each appears in the source object.
+3. Assert no term from the NEVER USE list appears.
+4. Assert the count and order of findings match the object.
+
+Anything failing any check is discarded, and the templated sentence is used for that item. The
+templated version is generated every time regardless and is what Group D measures, so a rendering
+failure degrades the prose and never the evaluation.
+
+Worth noting the infrastructure already exists. The annotation pipeline runs three local models
+through Ollama, so this needs no new service and no external API.
 
 #### Where MCP fits, and where it does not
 
@@ -1205,6 +1672,8 @@ matter of formatting rather than plumbing.
 ┌──────────────────────────────────────────────────────────────────────┐
 │  PR #4127 · Predicted risk                                           │
 │                                                                      │
+│  CONCERN  HIGH        evidence: 29% process · 71% code               │
+│                                                                      │
 │  ⬤ Performance      HIGH                                             │
 │  ⬤ Maintainability  MEDIUM                                           │
 │  ○ Security         —        ○ Bug   —                               │
@@ -1232,7 +1701,37 @@ matter of formatting rather than plumbing.
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-Note what the example demonstrates: `method3()` appears under **both** risk types, for
+And the same surface in the **process-risk** state, where the coarse head fires and no risk type
+does. This is the case an earlier draft had no way to render:
+
+```
+┌──────────────────────────────────────────────────────────────────────┐
+│  PR #4310 · Predicted risk                                           │
+│                                                                      │
+│  CONCERN  HIGH        evidence: 88% process · 12% code               │
+│                                                                      │
+│  ○ Performance   ○ Maintainability   ○ Security   ○ Bug              │
+│    none of the four code risk types fired                            │
+├──────────────────────────────────────────────────────────────────────┤
+│  NO SPECIFIC CODE LOCATION IDENTIFIED                                │
+│  Allocate more review time. The model drew mainly on:                │
+│                                                                      │
+│  · this is a first contribution to this project                      │
+│  · the change resembles PR #3902, which required follow-up work      │
+├──────────────────────────────────────────────────────────────────────┤
+│  This is not a claim about the code or about the contributor.        │
+│  It is a statement about what the model relied on.                   │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+Three things about the second panel. There is **no line number and no suggested fix**, because
+neither exists for this verdict, and inventing one would be the exact failure the language rules
+are there to prevent. The four risk types are shown as **explicitly not flagged** rather than
+omitted, so a reader can tell this apart from a rendering failure. And the evidence is phrased as
+a property of the change, never as a numeric judgement of the contributor
+([the policy](#author-derived-evidence-the-object-holds-it-policy-decides-what-is-shown)).
+
+Note what the first example demonstrates: `method3()` appears under **both** risk types, for
 **different reasons**. That is the class-conditional design doing the thing it was built for, and
 it is exactly what experiment D3 tests for — if the two lists always came out identical, the
 per-type masks would have bought nothing.
@@ -1366,9 +1865,12 @@ the design happen first.
 | **2** | Add commit SHAs to the builder | 1 | Rides on the rebuild that method nodes need anyway |
 | **3** | Fidelity harness — `fidelity`, `unfaithfulness`, random-mask floor | 1 | Build the measuring stick before the thing being measured |
 | **4** | Per-risk-type adapter and class-conditional masks | risk head exists | The class-conditional design proper |
-| **5** | Resolution and report rendering (Layers 0–1) | 0, 2, 4 | First artefact anyone outside the team can read |
+| **5a** | Emit the [explanation object](#the-explanation-object): select, group, resolve | 0, 2, 4 | The contract everything downstream reads. Nothing can be built before it exists |
+| **5b** | Templated renderer and SARIF writer | 5a | First artefact anyone outside the team can read, and GitHub annotations for free |
+| **5c** | Coarse-head mask, evidence split, shared-serialisation gate | 5a | Without it the process-risk verdict ships with no reasoning, and raw author values leak into shared files |
 | **6** | PGExplainer as amortised, deterministic comparison | 3 | Turns D4 from a problem statement into a result |
 | **7** | Line resolution from `ast` node masks | `ast` nodes exist | Turns a selected syntax node into a line span and an edit action |
+| **8** *(optional)* | Grounded rendering, per [the prompt](#the-system-prompt-if-grounded-rendering-is-used) | 5b, and D6 showing templates are too rigid | Better prose without giving up traceability |
 
 **Stage 1 is the one to do next.** It needs no risk types, no code nodes, no annotation — just
 the current model and one stored graph. It answers, in an afternoon, the three questions that could
@@ -1394,6 +1896,24 @@ traced with file-level detail. D3 (class-conditional distinctness) is computable
 the model predicts at least two risk types. Both are intersections of small sets, and either could
 end up too small to support a confidence interval. Both need a count taken *before* the annotation
 budget is committed, not after — which is why Chapter 4's §4.2.3 now says so.
+
+**D2 measures code findings only, and must report its own coverage.** D2 asks whether the highlighted
+code overlaps the lines a later fix touched. A process verdict has no highlighted code, so it cannot
+score, and scoring it as zero would be wrong twice over: it would penalise the explainer for a
+correct output, and it would drive any threshold tuned against D2 toward always emitting a code
+finding whether or not one is supported.
+
+So the process-risk population is **excluded from D2's denominator and reported alongside it**:
+
+```
+D2 localisation  = mean overlap over PRs with at least one code finding
+D2 coverage      = (PRs with at least one code finding) / (all defect-proven test PRs)
+```
+
+Reporting the second number is what keeps the first honest. Localisation of 0.60 on 40% coverage and
+localisation of 0.45 on 90% coverage are different results, and a single number hides which one we
+have. This also makes an exclusion that could look like cherry-picking into a stated property of the
+method, which is the only way it is defensible in a write-up.
 
 **There is no explanation ground truth.** The GNNExplainer paper could measure explanation accuracy
 because it planted the motifs itself. We cannot. The lines a later fix touched are an approximate
@@ -1483,22 +2003,25 @@ three-line fix; the other rides along with a rebuild already planned.
 
 | Layer | Content |
 |---|---|
-| 0 | Which risk types, at what calibrated confidence |
+| 0 | The verdict: how much concern, and how much of it is process rather than code |
 | 1 | Ranked files and methods **per risk type**, each with the measurement that moved |
 | 2 | Lines, where the representation allows |
-| Sidebar | Author, commits, similar past PRs — **kept visually separate** |
+| Process | Author, commits, similar past PRs. Context when there are code findings, **the whole explanation when there are none** |
 
-**Why the sidebar is separate**
+**Two axes, so two explanations**
 
-Process signal is genuinely predictive, but a reviewer cannot act on "this author has few prior
-PRs". Rendered beside a code finding it reads as an accusation and invites the wrong response.
+The coarse head can flag a change for reasons that are not in the code: a first contribution, a weak
+prior track record, a resemblance to work that needed rework. No code risk type can express that, so
+we explain **both heads on every pull request** and report the split, for example "71% process, 29%
+code". The two coexist. A first-time contributor can also have written a maintainability problem.
 
 **Two rules we are committing to**
 
-- **Language.** "The performance verdict rests mainly on this method" — never "this method causes
-  a bug".
-- **Abstain.** When the mask stays diffuse, say *no localised evidence* rather than showing an
-  arbitrary top-3. A confident-looking wrong highlight is worse than silence.
+- **Language.** "The performance verdict rests mainly on this method", never "this method causes a
+  bug".
+- **Abstain.** Only when the evidence is genuinely diffuse. Concentrated process evidence with no
+  code finding is a **complete answer**, not an abstention, and its action is "allocate more review
+  time" rather than "look here".
 
 ---
 
@@ -1599,19 +2122,35 @@ level of nesting, a loop added. That sentence is only possible because we decide
 handcrafted measurements alongside the learned summary — the learned part can rank a method but
 cannot say anything a human reads.
 
-Then there is a sidebar, and I want to be explicit about why it is separate. The graph contains
-author and commit nodes, and masks will select them, because process signal is genuinely
-predictive — it is why the inherited model works at all. But a reviewer cannot act on "this author
-has few prior pull requests". Put that in the same list as a method name and it reads as an
-accusation. So: two visually distinct regions, and nothing in the sidebar gets an action or a
-severity.
+Then there is the process evidence, and this is the part of the design we got wrong first time. The
+graph contains author and commit nodes, and masks select them, because process signal is genuinely
+predictive. It is why the inherited model works at all. Our first version pushed all of it into a
+sidebar and said it could never be a finding.
+
+That was right for one case and wrong for another. When we have a method to point at, "this author
+has few prior pull requests" does not belong in the same list, because it reads as an accusation and
+a reviewer cannot act on it. But when there is no code finding, that evidence is the entire
+explanation, and greying it out leaves the reviewer with a confident verdict and no reasoning.
+
+So the model has two axes. The coarse head answers how much concern the change warrants, and it can
+fire on process or on code. The risk head answers what kind of code risk, when there is one. We
+explain both heads on every pull request and report the split, for example seventy-one per cent
+process and twenty-nine per cent code. The two coexist: a first-time contributor can also have
+written a maintainability problem, and those are two separate things a reviewer needs to know.
+
+We do not make process risk a fifth label, and the reason settles it. There would be no ground truth
+for it. Our four categories come from annotators reading follow-up issue reports, and no Jira issue
+has ever said a change broke because its author was new. A fifth output would be trained by nothing.
+
+One consequence for the reviewer's report. Process evidence never gets a line number, a severity or
+a suggested fix, because none of those exist for it. What it gets is its own verb: not "look here"
+but "allocate more review time".
 
 Two rules we are committing to. On language: we write "the performance verdict rests mainly on this
-method", never "this method causes a bug" — attribution, not causation, all the way to the rendered
-text. And on abstaining: when the mask stays diffuse, meaning the decision was genuinely
-distributed, we say there is no localised evidence rather than showing an arbitrary top three. A
-confident-looking highlight that is wrong is worse than silence, because the reader cannot tell it
-apart from a real one.
+method", never "this method causes a bug". Attribution, not causation, all the way to the rendered
+text. And on abstaining: only when the evidence is genuinely diffuse. Concentrated process evidence
+with no code finding is a complete answer, not a failure to answer, and an earlier draft that
+collapsed the two was throwing away the useful case.
 
 ### Slide 4 — Comparison, and corrections
 
@@ -1664,6 +2203,6 @@ stating.
 | "Why one mask per risk type instead of one for the PR?" | Because the outputs are independent sigmoids, not competing classes — a PR can carry two risk types, and a single mask would blend the reasons for both into one unreadable highlight. Also, the library has no multi-label mode, so per-type is the only configuration it accepts. Experiment D3 checks whether the per-type masks actually differ — if they do not, we report that the design bought nothing. |
 | "Can you explain why it *didn't* flag something?" | Yes, mechanically — the same method finds the evidence for keeping an output low. We use it for error analysis but keep it out of the reviewer's report, because "here is why there is no security risk" invites someone to stop looking on the strength of an absence. |
 | "How expensive is this?" | Roughly one to two hundred optimisation steps per predicted risk type per pull request, on a graph of tens to hundreds of nodes. We do not yet have the measured number — getting it is the smoke test, and it is now a reported cost in the experimental plan. |
-| "What if the explanation points at the author rather than the code?" | Then we say so. That is real information about the prediction, and it goes in the sidebar as context rather than being dressed up as a code finding. |
+| "What if the explanation points at the author rather than the code?" | Then we say so, and how prominently depends on whether there is also a code finding. If there is, the process evidence is context beside it. If there is not, it **is** the explanation, and the verdict is "process risk: allocate more review time", with no line number and no suggested fix because neither exists. Either way it never becomes a code finding, and the report states the process-versus-code split as a number. |
 | "Can you validate the explanations at all?" | Partially. For pull requests that later proved defective and whose fix we traced, the files the fix touched are an approximate answer key. It is approximate — a fix may touch unrelated code — and it exists only for the failures, so we report it as evidence rather than as accuracy. |
 | "What happens if the mask is never sparse?" | Then the abstain case is the common case and the report design changes — Layer 1 becomes rare. That is why the smoke test measures sparsity on the current model before we build any of the presentation layer. |
