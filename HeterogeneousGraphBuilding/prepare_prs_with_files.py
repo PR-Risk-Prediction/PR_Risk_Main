@@ -262,16 +262,57 @@ def prepare_prs_with_files_collection(
                     commit['files'] = files
                     commits_updated.append(commit)
                     
-                    # Aggregate files at PR level
+                    # Aggregate files at PR level.
+                    #
+                    # Counts accumulate across every commit that touched the file,
+                    # but blob_url, patch and status must come from the LAST such
+                    # commit, because that is the state the PR proposes. Keeping
+                    # the first commit's row meant the graph builder fetched an
+                    # intermediate version of the file and embedded that instead.
+                    # On a 22-commit PR it can be a completely different file.
+                    # KNOWN_ISSUES.md issue 24.
+                    #
+                    # commits are iterated in the order stored by the GraphQL
+                    # collector, which is topological, so "last seen" is the
+                    # latest version.
                     for file in files:
                         filename = file['filename']
-                        if filename not in all_files_map:
+                        existing = all_files_map.get(filename)
+
+                        if existing is None:
                             all_files_map[filename] = file.copy()
-                        else:
-                            # Aggregate stats
-                            all_files_map[filename]['additions'] += file.get('additions', 0)
-                            all_files_map[filename]['deletions'] += file.get('deletions', 0)
-                            all_files_map[filename]['changes'] += file.get('changes', 0)
+                            continue
+
+                        # Carry forward what must survive the overwrite: the
+                        # running totals, how the file first entered the PR, and
+                        # the old path, which only the renaming commit carries.
+                        totals = {
+                            'additions': existing.get('additions', 0) + file.get('additions', 0),
+                            'deletions': existing.get('deletions', 0) + file.get('deletions', 0),
+                            'changes': existing.get('changes', 0) + file.get('changes', 0),
+                        }
+                        first_status = existing.get('status')
+                        old_path = existing.get('previous_filename')
+
+                        # Take the later commit's view of the file, which is the
+                        # one whose blob_url, patch and sha describe what the PR
+                        # actually proposes.
+                        merged = file.copy()
+                        merged.update(totals)
+
+                        # Net status across the whole PR. A file added early and
+                        # edited later is still an addition. One added and then
+                        # removed nets out to removed.
+                        last_status = file.get('status')
+                        if first_status == 'added' and last_status != 'removed':
+                            merged['status'] = 'added'
+                        elif first_status == 'renamed' and last_status != 'removed':
+                            merged['status'] = 'renamed'
+                            merged['previous_filename'] = (
+                                old_path or file.get('previous_filename')
+                            )
+
+                        all_files_map[filename] = merged
             
             # Update PR in collection
             if commits_updated and all_files_map:
