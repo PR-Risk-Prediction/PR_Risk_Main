@@ -7,9 +7,16 @@ with a date against it.
 **Fixed entries are struck through and kept, never deleted**, with the date and what the fix
 actually changed. An entry that disappears looks like an entry that was never there.
 
-The migration carried five runtime fixes only, listed in [ATTRIBUTION.md](ATTRIBUTION.md). Nothing
-that changes a label, a feature value or a model has been touched, so that a reproduction of their
-reported result stays honest.
+The migration itself carried five runtime fixes only, listed in
+[ATTRIBUTION.md](ATTRIBUTION.md), and touched nothing that changes a label, a feature value or a
+model, so that a reproduction of their reported result stayed honest.
+
+**That constraint was lifted on 2026-09-22.** Issues 24 and 27 both change feature values, and they
+were fixed deliberately because the feature-expansion study cannot be built on a file embedding that
+describes the wrong version of the file. Graphs built before that date are not comparable with
+graphs built after. No graphs had been built on our side at the time, so nothing needed rebuilding,
+and the reproduction baseline will be run in both configurations so the difference is measured
+rather than assumed.
 
 Full detail with file and line citations is in `docs/PIPELINE.md` §15,
 `docs/FEATURE_EXTRACTION.md` §11 and `docs/MULTI_LABEL_PIPELINE.md` §11.
@@ -61,6 +68,7 @@ Added 2026-09-14 during the AST data-availability study. Every row here was veri
 | 25 | **37% of PRs in `PRs_With_Files_*` have no file data at all** | 2,594 of 6,993 Kafka PRs have an empty or absent `files` array, so they silently contribute nothing downstream. Root cause not established. Candidates are rate-limit failures during the original run, unreachable commits, and the 14 MB document guard | `HeterogeneousGraphBuilding/prepare_prs_with_files.py` |
 | 26 | ~~`previous_filename` is dropped for renamed files~~ **FIXED 2026-09-22** | 1,419 Kafka rows have `status == "renamed"` and **none** carries the old path, so the before-side version cannot be located. A rename then reads as a pure addition, which fabricates a large false edit script, or gets discarded. The field is already present in the API response being parsed. **Fix: the field is now copied in `fetch_commit_files_rest`. Existing rows still lack it, so PRs containing a renamed file need re-fetching before the value is present** | `HeterogeneousGraphBuilding/dual_api_fetcher.py:242-250` |
 | 27 | ~~`is_deleted` on the `file` node never fires~~ **FIXED 2026-09-22** | `FileNodeEncoder.encode` tested `status == 'deleted'` but GitHub emits `removed`. Measured over 141,638 Kafka file rows: modified 119,835, added 17,279, renamed 2,678, removed 1,846, **deleted 0**. So the flag was permanently zero and the 1,846 removed files carried an all-zero change-type one-hot. Only the default encoder was affected; `node_encoders_with_embedding.py:484` already accepted both spellings, which is why this survived. **Fix: accept `removed` and `deleted`** | `HeterogeneousGraphBuilding/graph_building/node_encoders.py:346` |
+| 28 | ~~`pr_auc` is computed with the trapezoid arguments swapped~~ **FIXED 2026-09-22** | `trapezoid(recall_vals, precision_vals)` integrates the wrong variable, so every validation `pr_auc` logged during training was meaningless. Swapping the arguments does not fix it either: `precision_recall_curve` returns recall in decreasing order, so the trapezoid comes out negative. On a synthetic check the three candidates give 0.4025, -0.9240 and 0.9240, where the last is the true average precision. Only the test-set figure in `train_gnn.py:857` was correct, because it already used `average_precision_score`. **Fix: use `average_precision_score` here too** | `HeterogeneousGraphBuilding/graph_training/model_train.py:149` |
 
 **Two things that turned out to be fine**, recorded so they are not re-investigated:
 
