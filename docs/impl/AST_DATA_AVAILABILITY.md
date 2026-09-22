@@ -186,9 +186,37 @@ no, and yes.**
 
 ### 4.1 Yes, squash merge is why the commits are not in the clone
 
+**First, the part that does not depend on merge strategy at all.** A pull request is opened from a
+fork, its commits live on that fork, and a normal `git clone` fetches only the project's own branches
+and tags. So a pull request's code is never in our clone **while the pull request is open**, which is
+exactly when we need to score it. No merge strategy changes that.
+
+Squash merging explains the second half: why the commits are still missing after the pull request has
+been merged, which is the state all our training data is in.
+
 Kafka almost never uses a real merge commit. **Only 42 of the last 2,000 commits on `trunk` have more
 than one parent.** Everything else is a squash or a rebase, which creates brand new commits on main
 and leaves the originals unreachable from any branch.
+
+**And this is not a Kafka quirk, though it is also not universal.** Counting commits with more than
+one parent in the first 3,000 commits of each clone:
+
+| Project | Multi-parent commits |
+|---|---:|
+| flink | 0 of 3,000 |
+| hbase | 0 of 3,000 |
+| kafka | 0 of 3,000 |
+| spark | 0 of 3,000 |
+| hadoop | 1 of 3,000 |
+| hibernate-orm | 2 of 3,000 |
+| camel | 10 of 3,000 |
+| **wildfly** | **1,260 of 3,000, 42%** |
+
+Seven of eight projects are effectively squash-or-rebase only. WildFly is the exception and would
+keep its pull request commits reachable from main. **The conclusion to draw is not that everyone
+squashes, but that merge strategy varies by two orders of magnitude across one corpus and is
+therefore not something a pipeline can depend on.** The `refs/pull` fetch works for all of them,
+merged or not.
 
 The distinction shows up cleanly when you test both cases:
 
@@ -473,8 +501,34 @@ git show <pr_head>:<path>                  # after
 | **Network** | one fetch per repo, then zero |
 | **Rate limits** | none, git protocol |
 | **Correctness** | exact, and it is anchor A |
-| **Risk** | fetch size is unmeasured. Most objects overlap with history already present, but 23k refs is not nothing |
-| **Mitigation** | fetch only the refs for PRs in the working set, in batches, rather than all of them |
+| **Forks** | **never contacted.** The clone has one remote, `apache/kafka`. GitHub keeps fork objects in the base repository's store and exposes them as `refs/pull/N/head` there |
+| **Disk** | **measured, about 30 KiB per pull request after repacking.** See below |
+| **Mitigation** | fetch only the refs for PRs in the working set, rather than all of them |
+
+#### Measured disk cost
+
+200 pull request refs, sampled across the whole number range, were fetched into the Kafka clone and
+then deleted, restoring the original object count exactly.
+
+| | Pack size | Objects |
+|---|---:|---:|
+| before | 311.49 MiB | 562,441 |
+| after fetching 200 refs | 339.09 MiB | 595,670 |
+| **after `git gc`** | **317.45 MiB** | 582,629 |
+
+The marginal cost after repacking is **5.96 MiB for 200 pull requests, roughly 30 KiB each**. A pull
+request's head commit shares almost its entire tree with main, so delta compression leaves only the
+changed blobs as genuinely new objects.
+
+| Scope | Estimate |
+|---|---:|
+| the 4,399 Kafka PRs that have file data | about 130 MB |
+| the 6,993 PRs in `PRs_With_Files` | about 210 MB |
+| all 23,457 Kafka PR refs | about 700 MB |
+
+**Repack after fetching.** Unpacked, the same 200 refs occupy 27.6 MiB, four and a half times the
+repacked figure. A bulk fetch followed by `git gc` is the right sequence, and gc on this clone took
+13 seconds.
 
 This is almost certainly the right answer. The clone is already a prerequisite, the marginal cost is
 one fetch, and it removes the GitHub API from the critical path entirely.
@@ -591,9 +645,76 @@ These are two decisions and an earlier draft ran them together.
 
 **Choose tree-sitter regardless.** Scala support then costs one extra package and one grammar handle,
 so the door stays open for the price of nothing. `javalang` would close it permanently, and the cost
-of being wrong about that is a re-implementation. Error tolerance is a second reason that stands on
-its own: we parse arbitrary historical revisions, some of which will not compile, and tree-sitter
-returns a tree with error nodes instead of raising.
+of being wrong about that is a re-implementation.
+
+#### The Scala argument collapsed, so the choice was re-tested against the two things that matter
+
+The original case for tree-sitter was "Scala is 28% of the corpus". That argument is gone. Rather
+than keep asserting the conclusion, both parsers were installed and run on the design document's own
+worked example. **Two results, and each is on its own sufficient.**
+
+**1. Line spans. javalang cannot provide them, and we need them for every node.**
+
+```
+tree-sitter                              javalang
+  if_statement     L3-5  b51-109           IfStatement          pos=(line=3, column=9)
+  binary_expression L3-3  b55-75           BinaryOperation      pos=None
+  method_invocation L3-3  b55-67           MethodInvocation     pos=(line=3, column=13)
+  type_identifier   L2-2  b18-24           ReferenceType        pos=None
+```
+
+tree-sitter gives **start line, end line, start byte and end byte for every node**. javalang gives a
+**start position only, no end**, and returns `pos=None` outright for several node kinds including
+`BinaryOperation` and `ReferenceType`.
+
+Line-level explanation needs `(start_line, end_line)` per node
+([§12.4](#124-the-chain-from-mask-to-annotation)). javalang cannot supply `end_line` for any node,
+and supplies nothing at all for some. **This alone decides it**, and it decides it for the Java-only
+scope as much as for a bilingual one.
+
+**2. Error tolerance, measured rather than assumed.** Given a Java file with an unbalanced
+parenthesis:
+
+```
+tree-sitter :  has_error=True, 2 ERROR nodes, tree still returned,
+               1 method_declaration still recovered
+javalang    :  raises JavaSyntaxError, whole file lost, no partial tree
+```
+
+We parse arbitrary historical revisions, including mid-refactor states and code that never compiled.
+One unparseable file degrading to `parse_ok = 0` is acceptable; one unparseable file aborting a
+batch is not.
+
+#### Node kind names differ across all three references, and this will bite
+
+Verified by running both parsers on the same source:
+
+| Construct | tree-sitter | javalang | Eclipse JDT, which Xu 2021 uses |
+|---|---|---|---|
+| method | `method_declaration` | `MethodDeclaration` | `MethodDeclaration` |
+| if | `if_statement` | `IfStatement` | `IfStatement` |
+| `a > b` | `binary_expression` | `BinaryOperation` | `InfixExpression` |
+| name reference | `identifier` | `MemberReference` | `SimpleName` |
+| statement | `expression_statement` | `StatementExpression` | `ExpressionStatement` |
+| parameter | `formal_parameter` | `FormalParameter` | `SingleVariableDeclaration` |
+| type | `type_identifier` | `ReferenceType` | `SimpleType` |
+| file root | `program` | `CompilationUnit` | `CompilationUnit` |
+
+Two consequences we have to handle rather than discover later.
+
+**Xu's AST-path recipes need translating.** Paths such as
+`MethodDeclaration-SingleVariableDeclaration-SimpleType-SimpleName` are Eclipse JDT class names.
+Under tree-sitter the same path is
+`method_declaration > formal_parameter > type_identifier`. The recipes are still usable, but as
+patterns to re-derive rather than strings to copy.
+
+**[EXTENDING_THE_GNN §5.2](../EXTENDING_THE_GNN.md#the-ast-node)'s worked example is in javalang
+names and needs relabelling.** It says its numbers were "produced by actually parsing the code with
+`javalang`", and its node table lists `BinaryOperation`, `MemberReference`, `StatementExpression`
+and `BlockStatement`. Under tree-sitter those become `binary_expression`, `identifier`,
+`expression_statement` and `block`. The table also shows a line span for every node, including
+`BinaryOperation` at line 14, which **javalang could not have produced**, since that node returns
+`pos=None`. Those spans were illustrative rather than measured.
 
 **Scope the implementation to Java first.** That gives 100% AST coverage on camel, hadoop, hbase,
 hibernate and wildfly, and 92% on flink. For the stated goal of a tool for **Java** rather than a tool
@@ -993,9 +1114,10 @@ Three things that did not need answering to start, but will need answering befor
 
 Now that Q1 to Q6 are settled, the remaining unknowns are all measurements rather than decisions.
 
-1. **Measure the `refs/pull` fetch size on Kafka.** One command, decides
-   [option 1](#option-1-fetch-refspull-into-the-existing-clones-recommended). Everything else assumes
-   it is affordable and nothing has tested that.
+1. ~~Measure the `refs/pull` fetch size on Kafka.~~ **Done 2026-09-21.** About 30 KiB per pull
+   request after repacking, so roughly 210 MB for our working set and 700 MB for every ref.
+   [Option 1](#option-1-fetch-refspull-into-the-existing-clones-recommended) is affordable and is
+   confirmed as the plan.
 2. **Fetch refs for 20 Kafka PRs**, pull both sides of every changed Java file from git, and confirm
    the merge base gives a clean diff. This is the proof that the acquisition plan works end to end.
 3. **Parse those files with tree-sitter and report the node count distribution.** This is the number
