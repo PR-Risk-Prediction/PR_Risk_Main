@@ -1,8 +1,11 @@
 # Known issues in the inherited code
 
-Bugs and mismatches found while reading the previous project's implementation. **None of these is
-fixed.** They are recorded so they are on the record rather than rediscovered later, and so that a
-decision to fix one is a deliberate act with a date against it.
+Bugs and mismatches found while reading the previous project's implementation. Recorded so they are
+on the record rather than rediscovered later, and so that a decision to fix one is a deliberate act
+with a date against it.
+
+**Fixed entries are struck through and kept, never deleted**, with the date and what the fix
+actually changed. An entry that disappears looks like an entry that was never there.
 
 The migration carried five runtime fixes only, listed in [ATTRIBUTION.md](ATTRIBUTION.md). Nothing
 that changes a label, a feature value or a model has been touched, so that a reproduction of their
@@ -11,9 +14,10 @@ reported result stays honest.
 Full detail with file and line citations is in `docs/PIPELINE.md` §15,
 `docs/FEATURE_EXTRACTION.md` §11 and `docs/MULTI_LABEL_PIPELINE.md` §11.
 
-Issues 1 to 23 were found by reading the code. Issues 24 to 26 were found later by measuring against
-the live database, and are listed in their own table because two of them would rank near the top of
-the first one. Numbering is append-only so that references from the component READMEs stay valid.
+Issues 1 to 23 were found by reading the code. Issues 24 onwards were found later by measuring
+against the live database, and are listed in their own table because two of them would rank near the
+top of the first one. Numbering is append-only so that references from the component READMEs stay
+valid.
 
 ## Priority
 
@@ -56,6 +60,7 @@ Added 2026-09-14 during the AST data-availability study. Every row here was veri
 | 24 | ~~The PR-level file list keeps the **first** commit's row for each filename, including its `blob_url`~~ **FIXED 2026-09-22** | The graph builder fetches that URL and embeds the result with CodeBERT, so **every file embedding describes an intermediate state of the file rather than what the PR proposes**. On a 22-commit PR that can be a completely different file. Verified on six PRs where a file was touched more than once: first commit every time. The per-commit rows under `commits[].files[]` are correct, so the fix is a re-aggregation, not a re-fetch. **Fix: the aggregation now takes the last commit that touched each file for `blob_url`, `patch` and `sha`, keeps the running totals, and nets the status across the PR. Replayed over 400 multi-commit PRs and 21,721 file rows: 26.3% of rows get a corrected `blob_url`. Stored data is unchanged until the collection is re-run** | `HeterogeneousGraphBuilding/prepare_prs_with_files.py:268` |
 | 25 | **37% of PRs in `PRs_With_Files_*` have no file data at all** | 2,594 of 6,993 Kafka PRs have an empty or absent `files` array, so they silently contribute nothing downstream. Root cause not established. Candidates are rate-limit failures during the original run, unreachable commits, and the 14 MB document guard | `HeterogeneousGraphBuilding/prepare_prs_with_files.py` |
 | 26 | ~~`previous_filename` is dropped for renamed files~~ **FIXED 2026-09-22** | 1,419 Kafka rows have `status == "renamed"` and **none** carries the old path, so the before-side version cannot be located. A rename then reads as a pure addition, which fabricates a large false edit script, or gets discarded. The field is already present in the API response being parsed. **Fix: the field is now copied in `fetch_commit_files_rest`. Existing rows still lack it, so PRs containing a renamed file need re-fetching before the value is present** | `HeterogeneousGraphBuilding/dual_api_fetcher.py:242-250` |
+| 27 | ~~`is_deleted` on the `file` node never fires~~ **FIXED 2026-09-22** | `FileNodeEncoder.encode` tested `status == 'deleted'` but GitHub emits `removed`. Measured over 141,638 Kafka file rows: modified 119,835, added 17,279, renamed 2,678, removed 1,846, **deleted 0**. So the flag was permanently zero and the 1,846 removed files carried an all-zero change-type one-hot. Only the default encoder was affected; `node_encoders_with_embedding.py:484` already accepted both spellings, which is why this survived. **Fix: accept `removed` and `deleted`** | `HeterogeneousGraphBuilding/graph_building/node_encoders.py:346` |
 
 **Two things that turned out to be fine**, recorded so they are not re-investigated:
 
