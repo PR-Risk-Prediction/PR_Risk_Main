@@ -1,0 +1,536 @@
+"""
+Turn a pruned file into `method` and `ast` graph nodes.
+
+This is the last step of the pipeline. Everything before it works on syntax
+trees; everything after it works on feature vectors.
+
+Two decisions carried in from the literature survey, because they are easy to
+reverse by accident:
+
+**Identifiers are not optional.** Three papers added AST structure to defect
+prediction and disagreed on whether it helped. IVDetect's ablation settles it:
+the AST subtree alone moved AUC by 0.01, and adding variable names with their
+static types moved it by 0.06. JITGNN shipped bare structure and found nothing.
+So identifier and type sub-tokens are a required part of the `ast` node, and the
+ablation runs the other way, measuring what is lost by removing them.
+
+**Spans are never model features.** They live beside the vector, not in it. A
+raw line number as an input lets the model learn that defects cluster around
+line 200, which is an artefact of this corpus rather than a property of code.
+
+See docs/impl/NODE_FEATURE_DESIGN.md sections 1, 3 and 4.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from .diff import EditAction
+from .parse import KindVocabulary, ParsedFile, Span, iter_named
+from .prune import PrunedFile, PrunedMethod, RetainedNode
+
+logger = logging.getLogger(__name__)
+
+try:
+    import lizard
+except ImportError:  # pragma: no cover - dependency guard
+    lizard = None
+    logger.warning("lizard is not installed; method measurements will be zero")
+
+
+# Order is fixed and must not change: it is the feature vector's column order.
+EDIT_ACTIONS: Tuple[EditAction, ...] = (
+    EditAction.UNCHANGED,
+    EditAction.INSERTED,
+    EditAction.DELETED,
+    EditAction.UPDATED,
+    EditAction.MOVED,
+)
+
+# Risk-relevant constructs, counted per method. A full histogram over all 142
+# kinds would swamp a 25-number node, so this is a short list chosen from what
+# the literature associates with defects: branching, exception handling, loops
+# and call density. Which kinds actually earn a slot is decision D2 in
+# docs/impl/FEATURE_INVENTORY.md, to be settled by measuring the corpus.
+HISTOGRAM_KINDS: Dict[str, Tuple[str, ...]] = {
+    "n_if": ("if_statement",),
+    "n_loop": (
+        "for_statement",
+        "enhanced_for_statement",
+        "while_statement",
+        "do_statement",
+    ),
+    "n_try": ("try_statement", "try_with_resources_statement"),
+    "n_catch": ("catch_clause",),
+    "n_throw": ("throw_statement",),
+    "n_return": ("return_statement",),
+    "n_call": ("method_invocation",),
+    "n_ternary": ("ternary_expression",),
+    "n_switch": ("switch_expression", "switch_statement"),
+    "n_sync": ("synchronized_statement",),
+}
+
+# Java keywords and single letters carry no signal and would dominate a
+# bag-of-words. Xu filters "stop words and programming keywords" the same way.
+_JAVA_KEYWORDS = frozenset(
+    """abstract assert boolean break byte case catch char class const continue
+    default do double else enum extends final finally float for goto if
+    implements import instanceof int interface long native new package private
+    protected public return short static strictfp super switch synchronized this
+    throw throws transient try void volatile while var record yield sealed
+    permits true false null""".split()
+)
+
+_CAMEL_SPLIT = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z]*|[a-z]+|[0-9]+")
+
+
+def split_identifier(name: str) -> List[str]:
+    """
+    Break an identifier into lower-cased sub-tokens.
+
+    `getRequestToken` becomes `get`, `request`, `token`; `HTTPServer` becomes
+    `http`, `server`. Xu's recipe, which splits on CamelCase, drops keywords and
+    drops one-character fragments as noise.
+    """
+    out: List[str] = []
+    for part in re.split(r"[^0-9A-Za-z]+", name):
+        if not part:
+            continue
+        for piece in _CAMEL_SPLIT.findall(part):
+            token = piece.lower()
+            if len(token) > 1 and token not in _JAVA_KEYWORDS:
+                out.append(token)
+    return out
+
+
+@dataclass
+class AstNodeRecord:
+    """One `ast` graph node: a feature vector plus the bookkeeping beside it."""
+
+    # ---- model features
+    type_id: int
+    kind: str
+    action: EditAction
+    depth: int
+    n_children: int
+    sibling_index: int
+    subtree_size: int
+    is_leaf: bool
+    identifier_tokens: List[str] = field(default_factory=list)
+    type_tokens: List[str] = field(default_factory=list)
+
+    # ---- bookkeeping, never fed to the model
+    file_path: str = ""
+    before_span: Optional[Span] = None
+    after_span: Optional[Span] = None
+
+    # ---- graph wiring, local to this file
+    parent: int = -1  # index into the file's ast node list, -1 for a root
+    method_index: int = -1  # index into the file's method node list
+
+    def numeric_features(self) -> List[float]:
+        """The fixed-width numeric part. Order is the column order."""
+        one_hot = [1.0 if self.action is a else 0.0 for a in EDIT_ACTIONS]
+        return [
+            float(self.type_id),
+            *one_hot,
+            float(self.depth),
+            float(self.n_children),
+            float(self.sibling_index),
+            float(self.subtree_size),
+            1.0 if self.is_leaf else 0.0,
+        ]
+
+    def bookkeeping(self) -> Dict:
+        return {
+            "file_path": self.file_path,
+            "before_span": self.before_span.to_dict() if self.before_span else None,
+            "after_span": self.after_span.to_dict() if self.after_span else None,
+        }
+
+
+@dataclass
+class MethodNodeRecord:
+    """One `method` graph node. Its features end up in the reviewer's report."""
+
+    name: str
+    file_path: str
+    change_kind: str
+    parse_ok: bool
+    is_file_scope: bool
+    measurements: Dict[str, float] = field(default_factory=dict)
+    identity_tokens: List[str] = field(default_factory=list)
+    span: Optional[Span] = None
+    before_span: Optional[Span] = None
+
+    def numeric_features(self, order: Sequence[str]) -> List[float]:
+        return [float(self.measurements.get(name, 0.0)) for name in order]
+
+    def bookkeeping(self) -> Dict:
+        return {
+            "file_path": self.file_path,
+            "name": self.name,
+            "span": self.span.to_dict() if self.span else None,
+            "before_span": self.before_span.to_dict() if self.before_span else None,
+        }
+
+
+# The method vector's column order. Fixed, because it is a feature vector.
+METHOD_FEATURE_ORDER: Tuple[str, ...] = (
+    "cyclomatic_before",
+    "cyclomatic_after",
+    "cyclomatic_delta",
+    "nloc_before",
+    "nloc_after",
+    "nloc_delta",
+    "token_count_before",
+    "token_count_after",
+    "token_count_delta",
+    "n_params_before",
+    "n_params_after",
+    "max_depth_before",
+    "max_depth_after",
+    "rel_churn",
+    "n_inserted",
+    "n_deleted",
+    "n_updated",
+    "n_moved",
+    "n_unchanged",
+    "subtree_size",
+    "parse_ok",
+    "is_file_scope",
+    # inherited from the file node rather than recomputed
+    "is_test",
+    "is_config",
+    "is_source",
+) + tuple(HISTOGRAM_KINDS.keys())
+
+
+@dataclass
+class FileNodes:
+    """Everything one changed file contributes to the graph."""
+
+    path: str
+    methods: List[MethodNodeRecord] = field(default_factory=list)
+    ast_nodes: List[AstNodeRecord] = field(default_factory=list)
+
+    def child_of_edges(self) -> List[Tuple[int, int]]:
+        """ast -> ast. The tree itself, which is what carries arrangement."""
+        return [
+            (i, n.parent)
+            for i, n in enumerate(self.ast_nodes)
+            if n.parent >= 0
+        ]
+
+    def in_method_edges(self) -> List[Tuple[int, int]]:
+        """
+        ast -> method, for **every** node, not only the subtree root.
+
+        With only the root attached, a leaf's information would have to climb
+        the whole tree to reach its method, so the message-passing depth needed
+        would depend on how deep the tree happens to be. Attaching every node
+        makes that one hop regardless.
+        """
+        return [
+            (i, n.method_index)
+            for i, n in enumerate(self.ast_nodes)
+            if n.method_index >= 0
+        ]
+
+
+class _LizardMeasurements:
+    """Per-method complexity for one file version, matched back by line span."""
+
+    def __init__(self, source: Optional[bytes], path: str):
+        self.by_line: Dict[Tuple[int, int], object] = {}
+        self.by_name: Dict[str, object] = {}
+        if source is None or lizard is None:
+            return
+        try:
+            analysed = lizard.analyze_file.analyze_source_code(
+                path or "X.java", source.decode("utf-8", "replace")
+            )
+        except Exception as exc:  # lizard is not tolerant of odd input
+            logger.debug("lizard failed on %s: %s", path, exc)
+            return
+        for fn in analysed.function_list:
+            self.by_line[(fn.start_line, fn.end_line)] = fn
+            # lizard spells it Class::method; we spell it Class.method
+            self.by_name[fn.name.replace("::", ".")] = fn
+
+    def lookup(self, name: str, span: Optional[Span]):
+        """Name first, then line overlap, because lizard's naming differs."""
+        found = self.by_name.get(name)
+        if found is not None:
+            return found
+        if span is None:
+            return None
+        best = None
+        best_overlap = 0
+        for (start, end), fn in self.by_line.items():
+            overlap = min(end, span.end_line) - max(start, span.start_line)
+            if overlap > best_overlap:
+                best_overlap, best = overlap, fn
+        return best
+
+
+def _identity_tokens(method: PrunedMethod) -> List[str]:
+    """
+    Sub-tokens of the method name, return type and parameter types.
+
+    These are the "semantic parts" Xu extracts by AST path. Their paths are
+    Eclipse JDT names, so they are re-derived here against the tree-sitter
+    grammar rather than copied: `MethodDeclaration-SimpleName` becomes the
+    `name` field, `MethodDeclaration-SingleVariableDeclaration-SimpleType-
+    SimpleName` becomes `parameters > formal_parameter > type`.
+    """
+    decl = method.after_method or method.before_method
+    if decl is None or decl.is_file_scope:
+        return []
+
+    node = decl.node
+    tokens: List[str] = []
+
+    name_node = node.child_by_field_name("name")
+    type_node = node.child_by_field_name("type")
+    params = node.child_by_field_name("parameters")
+
+    def raw(child) -> str:
+        """tree-sitter carries each node's own bytes, so no file slice is needed."""
+        if child is None:
+            return ""
+        try:
+            return child.text.decode("utf-8", "replace")
+        except Exception:
+            return ""
+
+    tokens.extend(split_identifier(raw(name_node)))
+    tokens.extend(split_identifier(raw(type_node)))
+    if params is not None:
+        for param in params.children:
+            if param.type not in ("formal_parameter", "spread_parameter"):
+                continue
+            ptype = param.child_by_field_name("type")
+            tokens.extend(split_identifier(raw(ptype)))
+    return tokens
+
+
+def _node_tokens(retained: RetainedNode, node) -> Tuple[List[str], List[str]]:
+    """Identifier and static-type sub-tokens for one ast node."""
+    identifier: List[str] = []
+    types: List[str] = []
+    if node is None:
+        return identifier, types
+
+    try:
+        raw = node.text.decode("utf-8", "replace")
+    except Exception:
+        return identifier, types
+
+    kind = retained.kind
+    if kind in ("identifier", "type_identifier", "field_access", "scoped_identifier"):
+        tokens = split_identifier(raw)
+        if kind == "type_identifier":
+            types.extend(tokens)
+        else:
+            identifier.extend(tokens)
+    elif kind.endswith("_literal"):
+        # JITLine abstracts literals and found it useful; JITGNN abstracted
+        # further, including operators, and lost 0.09 AUC. So: literals only.
+        identifier.append(f"<{kind}>")
+
+    # A declaration carries its declared type, which is IVDetect's F3 and the
+    # single largest jump in their ablation.
+    if kind in ("local_variable_declaration", "formal_parameter", "field_declaration"):
+        type_child = node.child_by_field_name("type")
+        if type_child is not None:
+            try:
+                types.extend(
+                    split_identifier(type_child.text.decode("utf-8", "replace"))
+                )
+            except Exception:
+                pass
+    return identifier, types
+
+
+def _max_depth(decl_node) -> int:
+    """
+    Deepest nesting inside a method, relative to its declaration.
+
+    Walked downwards with an explicit stack rather than upwards from every node.
+    The upward version re-traversed the ancestor chain per node, which is
+    quadratic and showed up in profiling on large methods.
+    """
+    if decl_node is None:
+        return 0
+    deepest = 0
+    stack = [(decl_node, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > deepest:
+            deepest = depth
+        for child in node.children:
+            if child.is_named:
+                stack.append((child, depth + 1))
+    return deepest
+
+
+def build_file_nodes(
+    pruned: PrunedFile,
+    vocabulary: KindVocabulary,
+    after: Optional[ParsedFile],
+    before: Optional[ParsedFile],
+    file_flags: Optional[Dict[str, bool]] = None,
+) -> FileNodes:
+    """
+    Emit the `method` and `ast` nodes for one changed file.
+
+    `file_flags` carries `is_test`, `is_config` and `is_source` down from the
+    file node. The method inherits them rather than recomputing, because the
+    classification helpers already exist in the inherited encoder and a second
+    implementation would be a second thing to keep in step.
+    """
+    out = FileNodes(path=pruned.path)
+    flags = file_flags or {}
+
+    liz_after = _LizardMeasurements(after.source if after else None, pruned.path)
+    liz_before = _LizardMeasurements(before.source if before else None, pruned.path)
+
+    after_nodes = list(iter_named(after.root)) if after is not None else []
+    before_nodes = list(iter_named(before.root)) if before is not None else []
+
+    for method_index, method in enumerate(pruned.methods):
+        record = _build_method_record(
+            method, liz_after, liz_before, flags, pruned.path
+        )
+        out.methods.append(record)
+
+        base = len(out.ast_nodes)
+        for retained in method.nodes:
+            node = None
+            if retained.after_index is not None and after_nodes:
+                node = after_nodes[retained.after_index]
+            elif retained.before_index is not None and before_nodes:
+                node = before_nodes[retained.before_index]
+
+            identifier, types = _node_tokens(retained, node)
+            out.ast_nodes.append(
+                AstNodeRecord(
+                    type_id=vocabulary.id_for(retained.kind),
+                    kind=retained.kind,
+                    action=retained.action,
+                    depth=retained.depth,
+                    n_children=retained.n_children,
+                    sibling_index=retained.sibling_index,
+                    subtree_size=retained.subtree_size,
+                    is_leaf=retained.is_leaf,
+                    identifier_tokens=identifier,
+                    type_tokens=types,
+                    file_path=pruned.path,
+                    before_span=retained.before_span,
+                    after_span=retained.after_span,
+                    # prune.py numbers parents within the method; shift into
+                    # the file's own index space.
+                    parent=base + retained.parent if retained.parent >= 0 else -1,
+                    method_index=method_index,
+                )
+            )
+
+    return out
+
+
+def _build_method_record(
+    method: PrunedMethod,
+    liz_after: _LizardMeasurements,
+    liz_before: _LizardMeasurements,
+    flags: Dict[str, bool],
+    path: str,
+) -> MethodNodeRecord:
+    after_decl = method.after_method
+    before_decl = method.before_method
+
+    fn_after = (
+        liz_after.lookup(method.name, after_decl.span if after_decl else None)
+        if after_decl is not None
+        else None
+    )
+    fn_before = (
+        liz_before.lookup(method.name, before_decl.span if before_decl else None)
+        if before_decl is not None
+        else None
+    )
+
+    def value(fn, attribute: str) -> float:
+        return float(getattr(fn, attribute, 0) or 0) if fn is not None else 0.0
+
+    ccn_before = value(fn_before, "cyclomatic_complexity")
+    ccn_after = value(fn_after, "cyclomatic_complexity")
+    nloc_before = value(fn_before, "nloc")
+    nloc_after = value(fn_after, "nloc")
+    tok_before = value(fn_before, "token_count")
+    tok_after = value(fn_after, "token_count")
+    par_before = float(len(fn_before.parameters)) if fn_before is not None else 0.0
+    par_after = float(len(fn_after.parameters)) if fn_after is not None else 0.0
+
+    measurements: Dict[str, float] = {
+        "cyclomatic_before": ccn_before,
+        "cyclomatic_after": ccn_after,
+        "cyclomatic_delta": ccn_after - ccn_before,
+        "nloc_before": nloc_before,
+        "nloc_after": nloc_after,
+        "nloc_delta": nloc_after - nloc_before,
+        "token_count_before": tok_before,
+        "token_count_after": tok_after,
+        "token_count_delta": tok_after - tok_before,
+        "n_params_before": par_before,
+        "n_params_after": par_after,
+        "max_depth_before": float(
+            _max_depth(before_decl.node) if before_decl is not None else 0
+        ),
+        "max_depth_after": float(
+            _max_depth(after_decl.node) if after_decl is not None else 0
+        ),
+        # Fukushima replaced raw LA and LD with relative churn, so we carry the
+        # ratio rather than the counts. Guarded, because a new method has no
+        # before-side size to divide by.
+        "rel_churn": (
+            (method.n_inserted + method.n_deleted) / nloc_before
+            if nloc_before > 0
+            else 0.0
+        ),
+        "n_inserted": float(method.n_inserted),
+        "n_deleted": float(method.n_deleted),
+        "n_updated": float(method.n_updated),
+        "n_moved": float(method.n_moved),
+        "n_unchanged": float(method.n_unchanged),
+        "subtree_size": float(method.subtree_size),
+        # Zeroed measurements and a flag, so that "no structural signal" and
+        # "structural signal of zero" stay distinguishable downstream.
+        "parse_ok": 1.0 if method.parse_ok else 0.0,
+        "is_file_scope": 1.0 if method.is_file_scope else 0.0,
+    }
+
+    counts = {name: 0.0 for name in HISTOGRAM_KINDS}
+    for retained in method.nodes:
+        for slot, kinds in HISTOGRAM_KINDS.items():
+            if retained.kind in kinds:
+                counts[slot] += 1.0
+    measurements.update(counts)
+
+    for flag in ("is_test", "is_config", "is_source"):
+        measurements[flag] = 1.0 if flags.get(flag) else 0.0
+
+    return MethodNodeRecord(
+        name=method.name,
+        file_path=path,
+        change_kind=method.change_kind,
+        parse_ok=method.parse_ok,
+        is_file_scope=method.is_file_scope,
+        measurements=measurements,
+        identity_tokens=_identity_tokens(method),
+        span=after_decl.span if after_decl is not None else None,
+        before_span=before_decl.span if before_decl is not None else None,
+    )

@@ -39,6 +39,62 @@ CHANGE_DELETED = "deleted"
 CHANGE_RENAMED = "renamed"
 
 
+# ---------------------------------------------------------------------------
+# Whether a wholly new file contributes `ast` nodes as well as `method` nodes.
+#
+# Default False, decided 2026-09-22 on this measurement over 1,156 Kafka file
+# versions:
+#
+#     category    files    ast nodes   share   mean per file
+#     added         312      274,678   91.2%             880
+#     removed         3        2,759    0.9%             920
+#     modified      841       23,592    7.8%              28
+#
+# 27 percent of files were producing 91 percent of the nodes, at 31 times the
+# per-file cost. The reason is that a new file has no before version, so every
+# node counts as inserted and the whole syntax tree is retained.
+#
+# Those nodes say little. An `ast` node earns its place by showing change
+# relative to what was there: "this `if` was inserted inside this existing
+# method". A new file has nothing to be relative to, so every node is equally
+# and uninformatively new, and "this whole file is new" is already carried by
+# `files_added` on the PR node and `is_added` on the file node.
+#
+# Nothing is lost from the readable side. `method` nodes are still emitted for
+# every new method, with complexity, nloc, nesting depth, parameter count and
+# the kind histogram, so a large deeply nested new class still looks risky and
+# the report can still name it.
+#
+# TO REVERSE: set this True, or pass ast_nodes_for_added_files=True to
+# prune_file. Do that if the AST channel underperforms in the ablation, since
+# full arrangement inside new files is the main thing this trades away. The
+# corresponding graphs must be rebuilt, because this changes node counts.
+#
+# Measured effect of the default, over the same 1,156 file versions:
+#
+#     category     files | ast off   methods | ast on    methods
+#     added          312 |       0      2219 | 274,678      2378
+#     removed          3 |   2,759        33 |   2,759        33
+#     modified       841 |  23,592       512 |  23,592       512
+#     TOTAL              |  26,351      2764 | 301,029      2923
+#
+# 91 percent fewer ast nodes. The 159 lost method nodes are file-scope stubs on
+# added files, whose measurements were all zero because lizard reports nothing
+# for file scope.
+#
+# Scope note 1: this applies only to whole added FILES. A new method inside an
+# existing file keeps its ast nodes, because its placement relative to the
+# existing file is meaningful.
+#
+# Scope note 2: REMOVED files are deliberately not treated the same way, even
+# though the argument is symmetric. They are 0.9 percent of nodes here and
+# about 1.3 percent of file rows corpus-wide, so the cost does not justify
+# losing the only structural view the graph has of deleted code. Revisit if
+# that proportion turns out to be higher on another project.
+# ---------------------------------------------------------------------------
+AST_NODES_FOR_ADDED_FILES = False
+
+
 @dataclass
 class RetainedNode:
     """One node that survived pruning, on whichever side it exists."""
@@ -79,9 +135,14 @@ class PrunedMethod:
     n_updated: int = 0
     n_moved: int = 0
     n_unchanged: int = 0
+    # Set when ast nodes were deliberately not emitted, so the method node can
+    # still report how large the method is. See AST_NODES_FOR_ADDED_FILES.
+    subtree_size_override: Optional[int] = None
 
     @property
     def subtree_size(self) -> int:
+        if self.subtree_size_override is not None:
+            return self.subtree_size_override
         return len(self.nodes)
 
     @property
@@ -113,6 +174,17 @@ class PrunedFile:
 
     @property
     def total_nodes(self) -> int:
+        """`ast` nodes actually emitted.
+
+        Not the same as summing `subtree_size`: that is a method-node feature
+        and reports how large the method is, which stays honest even when the
+        subtree is deliberately not emitted for an added file.
+        """
+        return sum(len(m.nodes) for m in self.methods)
+
+    @property
+    def notional_nodes(self) -> int:
+        """What would have been emitted with AST_NODES_FOR_ADDED_FILES on."""
         return sum(m.subtree_size for m in self.methods)
 
     @property
@@ -150,14 +222,24 @@ def _owner_of(node, methods: Sequence[MethodDecl]) -> MethodDecl:
     return best if best is not None else methods[-1]
 
 
-def prune_file(diff: DiffResult) -> PrunedFile:
+def prune_file(
+    diff: DiffResult,
+    ast_nodes_for_added_files: Optional[bool] = None,
+) -> PrunedFile:
     """
     Turn a diff into the set of method and ast nodes worth keeping.
 
     Changed nodes are grouped by the method that contains them. A change with no
     enclosing method, a field declaration or an import for example, attaches to
     the synthetic file scope rather than being dropped.
+
+    A wholly new file emits `method` nodes but no `ast` nodes by default, for
+    the reasons recorded at AST_NODES_FOR_ADDED_FILES. Pass True to restore the
+    full subtree.
     """
+    if ast_nodes_for_added_files is None:
+        ast_nodes_for_added_files = AST_NODES_FOR_ADDED_FILES
+
     after = diff.after
     before = diff.before
     out = PrunedFile(
@@ -173,6 +255,11 @@ def prune_file(diff: DiffResult) -> PrunedFile:
 
     after_at = _build_index(after_nodes)
     before_at = _build_index(before_nodes)
+
+    # A wholly new file: method nodes only, unless explicitly asked otherwise.
+    file_is_added = (before is None or not before_nodes) and bool(after_nodes)
+    if file_is_added and not ast_nodes_for_added_files:
+        return _methods_only_for_added_file(out, after_methods)
 
     # after index -> before index, and the reverse for deleted-node lookup
     reverse = {b: a for a, b in diff.mapping.items()}
@@ -337,6 +424,40 @@ def prune_file(diff: DiffResult) -> PrunedFile:
             m.name,
         )
     )
+    return out
+
+
+def _methods_only_for_added_file(
+    out: PrunedFile, after_methods: Sequence[MethodDecl]
+) -> PrunedFile:
+    """
+    Emit one `method` node per method in a new file, and no `ast` nodes.
+
+    `subtree_size` is still the method's real node count, so the measurement
+    stays honest even though those nodes are not emitted. `n_inserted` carries
+    the same number, because for a new file every node is an insertion.
+
+    The file scope is emitted only when the file declares no methods at all, so
+    that an interface or a constants file still contributes something.
+    """
+    real = [m for m in after_methods if not m.is_file_scope]
+    chosen = real if real else after_methods[-1:]
+
+    for decl in chosen:
+        size = sum(1 for _ in iter_named(decl.node))
+        out.methods.append(
+            PrunedMethod(
+                name=decl.name,
+                change_kind=CHANGE_ADDED,
+                parse_ok=out.parse_ok,
+                is_file_scope=decl.is_file_scope,
+                after_method=decl,
+                before_method=None,
+                nodes=[],
+                n_inserted=size,
+                subtree_size_override=size,
+            )
+        )
     return out
 
 

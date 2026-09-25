@@ -188,6 +188,48 @@ it is why we use ancestors-and-descendants rather than Xu's Louvain community de
 stochastic, so the same PR would produce different graphs across runs, and our explanation-stability
 experiments would then be measuring graph variance rather than explainer variance.
 
+### 2.3a Added files emit method nodes but no ast nodes
+
+**Decided 2026-09-22 on measurement, and reversible by one flag.** This was not in the original
+design and only became visible once the pipeline ran on real data.
+
+A modified file yields about **28** ast nodes: the changed nodes plus context. A wholly new file
+yields about **880**, because there is no before version, so every node counts as inserted and the
+entire tree is retained. Over 1,156 Kafka file versions:
+
+| Category | Files | AST nodes | Share | Mean per file |
+|---|---:|---:|---:|---:|
+| added | 312 | 274,678 | **91.2%** | 880 |
+| removed | 3 | 2,759 | 0.9% | 920 |
+| modified | 841 | 23,592 | 7.8% | **28** |
+
+**27% of files were producing 91% of the nodes**, at 31 times the per-file cost.
+
+Those nodes say little. An `ast` node earns its place by showing change **relative to what was
+there**: "this `if` was inserted inside this existing method". A new file has nothing to be relative
+to, so every node is equally and uninformatively new, and "this whole file is new" is already
+carried by `files_added` on the PR node and `is_added` on the file node. It is also not an
+explanation a reviewer can act on.
+
+**Nothing readable is lost.** `method` nodes are still emitted for every method in the new file,
+carrying complexity, nloc, nesting depth, parameter count and the kind histogram, so a large deeply
+nested new class still looks risky and the report can still name it. `subtree_size` still reports
+the method's real node count.
+
+Measured effect: **ast nodes 301,029 to 26,351, a 91% reduction.** Method nodes 2,923 to 2,764; the
+159 lost are file-scope stubs on added files whose measurements were all zero.
+
+**To reverse:** set `AST_NODES_FOR_ADDED_FILES = True` in `ast_pipeline/prune.py`, or pass
+`ast_nodes_for_added_files=True`. Do this if the AST channel underperforms in the ablation, since
+full arrangement inside new files is the main thing this trades away. Graphs must be rebuilt,
+because node counts change.
+
+Two scope notes. A **new method inside an existing file** keeps its ast nodes, because its placement
+relative to the existing file is meaningful. **Removed files** are deliberately not treated the same
+way despite the symmetric argument: they are under 1% of nodes here and about 1.3% of file rows
+corpus-wide, so the saving does not justify losing the only structural view the graph has of deleted
+code.
+
 ### 2.4 Failure modes and what to do
 
 | Failure | Frequency estimate | Response |
