@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .diff import EditAction
-from .parse import KindVocabulary, ParsedFile, Span, iter_named
+from .parse import METHOD_KINDS, KindVocabulary, ParsedFile, Span, iter_named
 from .prune import PrunedFile, PrunedMethod, RetainedNode
 
 logger = logging.getLogger(__name__)
@@ -165,6 +165,9 @@ class MethodNodeRecord:
     identity_tokens: List[str] = field(default_factory=list)
     span: Optional[Span] = None
     before_span: Optional[Span] = None
+    # Bookkeeping, not a feature: the file was too large for full matching.
+    # See MAX_NODES_FOR_BOTTOM_UP in diff.py.
+    diff_degraded: bool = False
 
     def numeric_features(self, order: Sequence[str]) -> List[float]:
         return [float(self.measurements.get(name, 0.0)) for name in order]
@@ -175,6 +178,7 @@ class MethodNodeRecord:
             "name": self.name,
             "span": self.span.to_dict() if self.span else None,
             "before_span": self.before_span.to_dict() if self.before_span else None,
+            "diff_degraded": self.diff_degraded,
         }
 
 
@@ -262,19 +266,34 @@ class _LizardMeasurements:
             self.by_name[fn.name.replace("::", ".")] = fn
 
     def lookup(self, name: str, span: Optional[Span]):
-        """Name first, then line overlap, because lizard's naming differs."""
-        found = self.by_name.get(name)
-        if found is not None:
-            return found
-        if span is None:
-            return None
-        best = None
-        best_overlap = 0
-        for (start, end), fn in self.by_line.items():
-            overlap = min(end, span.end_line) - max(start, span.start_line)
-            if overlap > best_overlap:
-                best_overlap, best = overlap, fn
-        return best
+        """
+        Line range first, name only as a fallback.
+
+        Names are not unique: overloads and constructors share one, and
+        `by_name` keeps only the last function lizard reports under it, so a
+        name lookup can return another overload's measurements. The span is
+        always known here, so it decides.
+
+        Ranges are scored by overlap over union rather than raw overlap. A
+        method containing an anonymous class overlaps that class's methods
+        completely, so raw overlap would tie. Overlap over union prefers the
+        range that matches in size as well. Line counts are inclusive, which
+        is why both lengths add one: a one-line method overlaps itself by one.
+        """
+        if span is not None:
+            best = None
+            best_score = 0.0
+            for (start, end), fn in self.by_line.items():
+                overlap = min(end, span.end_line) - max(start, span.start_line) + 1
+                if overlap <= 0:
+                    continue
+                union = (end - start + 1) + (span.end_line - span.start_line + 1) - overlap
+                score = overlap / union
+                if score > best_score:
+                    best_score, best = score, fn
+            if best is not None:
+                return best
+        return self.by_name.get(name)
 
 
 def _identity_tokens(method: PrunedMethod) -> List[str]:
@@ -404,9 +423,14 @@ def build_file_nodes(
 
     for method_index, method in enumerate(pruned.methods):
         record = _build_method_record(
-            method, liz_after, liz_before, flags, pruned.path
+            method, liz_after, liz_before, flags, pruned.path, pruned.degraded
         )
         out.methods.append(record)
+
+        # Over the error budget: keep the method node and its parse_ok flag,
+        # drop the ast nodes. See ParsedFile in parse.py.
+        if not pruned.parse_ok:
+            continue
 
         base = len(out.ast_nodes)
         for retained in method.nodes:
@@ -448,17 +472,18 @@ def _build_method_record(
     liz_before: _LizardMeasurements,
     flags: Dict[str, bool],
     path: str,
+    degraded: bool = False,
 ) -> MethodNodeRecord:
     after_decl = method.after_method
     before_decl = method.before_method
 
     fn_after = (
-        liz_after.lookup(method.name, after_decl.span if after_decl else None)
+        liz_after.lookup(after_decl.name, after_decl.span)
         if after_decl is not None
         else None
     )
     fn_before = (
-        liz_before.lookup(method.name, before_decl.span if before_decl else None)
+        liz_before.lookup(before_decl.name, before_decl.span)
         if before_decl is not None
         else None
     )
@@ -507,18 +532,15 @@ def _build_method_record(
         "n_moved": float(method.n_moved),
         "n_unchanged": float(method.n_unchanged),
         "subtree_size": float(method.subtree_size),
-        # Zeroed measurements and a flag, so that "no structural signal" and
-        # "structural signal of zero" stay distinguishable downstream.
+        # A flag rather than zeroed measurements. lizard does not use
+        # tree-sitter and may still measure a method correctly from a file
+        # tree-sitter found broken, so its numbers are kept and the model is
+        # told the file was over the error budget.
         "parse_ok": 1.0 if method.parse_ok else 0.0,
         "is_file_scope": 1.0 if method.is_file_scope else 0.0,
     }
 
-    counts = {name: 0.0 for name in HISTOGRAM_KINDS}
-    for retained in method.nodes:
-        for slot, kinds in HISTOGRAM_KINDS.items():
-            if retained.kind in kinds:
-                counts[slot] += 1.0
-    measurements.update(counts)
+    measurements.update(_kind_histogram(after_decl or before_decl))
 
     for flag in ("is_test", "is_config", "is_source"):
         measurements[flag] = 1.0 if flags.get(flag) else 0.0
@@ -533,4 +555,34 @@ def _build_method_record(
         identity_tokens=_identity_tokens(method),
         span=after_decl.span if after_decl is not None else None,
         before_span=before_decl.span if before_decl is not None else None,
+        diff_degraded=degraded,
     )
+
+
+def _kind_histogram(decl) -> Dict[str, float]:
+    """
+    Count risk-relevant constructs over the whole method.
+
+    These are per-method counts in the style of Xu's CK extras, as
+    docs/impl/Graph/NODE_FEATURE_DESIGN.md specifies, so they read the whole
+    declaration: the version the PR leaves behind, or the removed version for a
+    deleted method. Counting only the retained region made them zero for every
+    method in an added file, which retains no region at all, and made the same
+    column mean something different for added and modified methods.
+
+    The file scope counts only what sits outside every method, so a construct
+    is never counted twice.
+    """
+    counts = {name: 0.0 for name in HISTOGRAM_KINDS}
+    if decl is None:
+        return counts
+    stack = [decl.node]
+    while stack:
+        node = stack.pop()
+        if decl.is_file_scope and node.type in METHOD_KINDS:
+            continue
+        for slot, kinds in HISTOGRAM_KINDS.items():
+            if node.type in kinds:
+                counts[slot] += 1.0
+        stack.extend(c for c in node.children if c.is_named)
+    return counts

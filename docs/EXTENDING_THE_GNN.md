@@ -209,7 +209,7 @@ inference anyway.
 > An earlier draft of this section named the two sides **"parent commit"** and **"merge commit"**, and
 > said both were available from the local clones through PyDriller. **Both claims were wrong.** The
 > table above is the corrected version. Full evidence in
-> [impl/AST_DATA_AVAILABILITY.md](impl/AST_DATA_AVAILABILITY.md).
+> [impl/AST_DATA_AVAILABILITY.md](impl/AST/AST_DATA_AVAILABILITY.md).
 >
 > **The merge commit is the wrong anchor.** It does not exist when a pull request is opened, which is
 > exactly when the model has to run, so training on it is train and serve skew. It also folds in

@@ -264,13 +264,20 @@ def prepare_prs_with_files_collection(
                     
                     # Aggregate files at PR level.
                     #
-                    # Counts accumulate across every commit that touched the file,
-                    # but blob_url, patch and status must come from the LAST such
-                    # commit, because that is the state the PR proposes. Keeping
-                    # the first commit's row meant the graph builder fetched an
-                    # intermediate version of the file and embedded that instead.
-                    # On a 22-commit PR it can be a completely different file.
-                    # KNOWN_ISSUES.md issue 24.
+                    # blob_url and sha must come from the LAST commit that touched
+                    # the file, because that is the file as the PR leaves it.
+                    # Keeping the first commit's row meant the graph builder
+                    # fetched an intermediate version of the file and embedded
+                    # that instead. On a 22-commit PR it can be a completely
+                    # different file. KNOWN_ISSUES.md issue 24.
+                    #
+                    # Two fields this does not make PR-level, because the
+                    # per-commit endpoint cannot:
+                    # - `patch` is that one commit's diff. The last commit's is no
+                    #   better than the first's as a description of the whole PR.
+                    #   KNOWN_ISSUES.md issue 29.
+                    # - The counts below are summed per commit, so a line changed
+                    #   in two commits counts twice. KNOWN_ISSUES.md issue 30.
                     #
                     # commits are iterated in the order stored by the GraphQL
                     # collector, which is topological, so "last seen" is the
@@ -294,9 +301,9 @@ def prepare_prs_with_files_collection(
                         first_status = existing.get('status')
                         old_path = existing.get('previous_filename')
 
-                        # Take the later commit's view of the file, which is the
-                        # one whose blob_url, patch and sha describe what the PR
-                        # actually proposes.
+                        # Take the later commit's view of the file. Its blob_url
+                        # and sha describe what the PR proposes; its patch only
+                        # describes that commit (issue 29).
                         merged = file.copy()
                         merged.update(totals)
 

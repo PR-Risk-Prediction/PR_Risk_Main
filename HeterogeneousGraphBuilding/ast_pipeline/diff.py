@@ -67,8 +67,17 @@ MIN_SUBTREE_NODES = 3
 MIN_DICE = 0.5
 
 # Guard against pathological files. Above this node count the bottom-up phase
-# is skipped, because it is the quadratic part.
+# is skipped, because it is the quadratic part. The result is flagged as
+# `degraded` so callers can tell these files apart and count them. Measured on
+# Kafka at trunk: 8 of 6,149 Java files are above it, 7 of them tests.
 MAX_NODES_FOR_BOTTOM_UP = 30_000
+
+# Anonymous tokens that only delimit syntax. They are left out of hashes and
+# labels, so adding an argument does not also mark its `argument_list` as
+# updated. Every other anonymous token is kept: operators (`<`, `<=`, `==`,
+# `&&`, `++`) and keywords (`public`, `static`, `else`) are exactly where many
+# one-token defects live.
+_DELIMITERS = frozenset({"(", ")", "{", "}", "[", "]", ";", ",", ".", "@", "...", "::"})
 
 
 @dataclass(frozen=True)
@@ -146,6 +155,11 @@ def _precompute(nodes: Sequence, source: bytes) -> Tuple[List[int], List[int]]:
     The hash is recursive rather than a flat token sequence. That is strictly
     more discriminating, because it encodes where each child sits rather than
     only that it exists.
+
+    An interior node's hash includes its anonymous tokens in order, not only its
+    named children. Without them `i < n` and `i <= n` hash identically, the
+    whole subtree matches as unchanged, and an off-by-one edit produces no
+    changed node at all.
     """
     count = len(nodes)
     size = [1] * count
@@ -154,26 +168,67 @@ def _precompute(nodes: Sequence, source: bytes) -> Tuple[List[int], List[int]]:
 
     for i in range(count - 1, -1, -1):
         node = nodes[i]
-        children = [
+        named = [
             position[c.id] for c in node.children if c.is_named and c.id in position
         ]
-        if not children:
+        if not named:
             size[i] = 1
-            digest[i] = hash(
-                (node.type, _node_text(node, source).decode("utf-8", "replace"))
-            )
+            digest[i] = hash((node.type, _leaf_text(node, source)))
         else:
-            size[i] = 1 + sum(size[c] for c in children)
-            digest[i] = hash((node.type, tuple(digest[c] for c in children)))
+            size[i] = 1 + sum(size[c] for c in named)
+            parts = []
+            for c in node.children:
+                if c.is_named:
+                    if c.id in position:
+                        parts.append(digest[position[c.id]])
+                elif c.type not in _DELIMITERS:
+                    parts.append(("tok", c.type))
+            digest[i] = hash((node.type, tuple(parts)))
 
     return size, digest
 
 
+def _leaf_text(node, source: bytes) -> str:
+    """
+    A named leaf's text with whitespace collapsed.
+
+    A named leaf can still hold several anonymous tokens, for example
+    `modifiers` holding `public static`. Collapsing whitespace stops a line
+    break between them from reading as an edit.
+    """
+    return " ".join(_node_text(node, source).decode("utf-8", "replace").split())
+
+
+def _significant_tokens(node) -> Tuple[str, ...]:
+    """The anonymous tokens of a node, minus pure delimiters, in order."""
+    return tuple(
+        c.type for c in node.children if not c.is_named and c.type not in _DELIMITERS
+    )
+
+
 def _label(node, source: bytes) -> Optional[str]:
-    """The value a leaf carries, used to tell update from insert plus delete."""
-    if node.child_count == 0:
-        return _node_text(node, source).decode("utf-8", "replace")
-    return None
+    """
+    The value a node carries, used to tell update from insert plus delete.
+
+    Two cases, because tree-sitter hides much of Java's meaning in anonymous
+    tokens that are never nodes of their own:
+
+    - **No named children.** The node is a leaf for our purposes even if it has
+      anonymous children, so its text is the label. That covers `identifier`
+      and literals, but also `integral_type` (`int` to `long`) and `modifiers`
+      (`private` to `public`), which have anonymous children and were
+      previously never compared.
+    - **Named children.** The label is the node's own operator or keyword
+      tokens. `binary_expression` for `i < n` carries `<`, so changing it to
+      `<=` updates the expression. `update_expression` carries `++` or `--`.
+
+    Returns None when an interior node has no such tokens, in which case its
+    identity is fully described by its children.
+    """
+    if not any(c.is_named for c in node.children):
+        return _leaf_text(node, source)
+    tokens = _significant_tokens(node)
+    return " ".join(tokens) if tokens else None
 
 
 def diff_trees(
@@ -540,7 +595,22 @@ def _classify(
     result, before_nodes, after_nodes, before_src, after_src,
     before_index, after_index, mapping, matched_before,
 ) -> None:
-    """Turn the mapping into per-node actions."""
+    """
+    Turn the mapping into per-node actions.
+
+    A node that persisted is a **move** in two cases: its parent is now a
+    different node that also existed before, or it kept its parent but changed
+    order among its siblings, such as a null check swapped with the
+    dereference it guards.
+
+    A node whose new parent did not exist before stays **unchanged** on
+    purpose. Wrapping two statements in a new `if` inserts the `if`; the
+    statements themselves are untouched and are kept as its context. Calling
+    them moved would make the report say those lines moved, which is not what
+    happened.
+    """
+    reordered = _reordered(after_nodes, before_nodes, after_index, before_index, mapping)
+
     for after_i, node in enumerate(after_nodes):
         before_i = mapping.get(after_i)
 
@@ -561,10 +631,10 @@ def _classify(
             result.n_updated += 1
             continue
 
-        # Move: the node persisted but its parent did not. Comparing parents
-        # rather than positions means reindentation and sibling insertion do not
-        # register as moves.
-        if _parent_changed(
+        # Move: a different surviving parent, or the same parent in a different
+        # sibling order. Comparing parents and relative order rather than byte
+        # positions means reindentation and sibling insertion do not register.
+        if after_i in reordered or _parent_changed(
             node, before_node, after_index, before_index, mapping
         ):
             result.action_after[after_i] = EditAction.MOVED
@@ -587,7 +657,13 @@ def _classify(
 def _parent_changed(
     after_node, before_node, after_index, before_index, mapping
 ) -> bool:
-    """True when the two nodes' parents are not themselves mapped to each other."""
+    """
+    True when the after parent maps to a different before node than the before
+    parent.
+
+    False when the after parent is unmapped, meaning it was inserted. See
+    `_classify` for why that is not a move.
+    """
     a_parent = after_node.parent
     b_parent = before_node.parent
     if a_parent is None or b_parent is None:
@@ -598,6 +674,68 @@ def _parent_changed(
         return False
     mapped = mapping.get(ai)
     return mapped is not None and mapped != bi
+
+
+def _reordered(
+    after_nodes, before_nodes, after_index, before_index, mapping
+) -> Set[int]:
+    """
+    After-side nodes that kept their parent but changed order among siblings.
+
+    For each pair of mapped parents, the children mapped under both are listed
+    in after order with their before positions. The longest run that is still
+    in increasing before order stayed put; everything else moved. This is the
+    sibling alignment GumTree performs with a longest common subsequence.
+    Children that were inserted or deleted are left out, so adding or removing
+    a statement does not make its neighbours look moved.
+    """
+    out: Set[int] = set()
+    for a_parent_i, b_parent_i in mapping.items():
+        before_position: Dict[int, int] = {}
+        for c in before_nodes[b_parent_i].children:
+            if c.is_named and c.id in before_index:
+                before_position[before_index[c.id]] = len(before_position)
+
+        kids: List[Tuple[int, int]] = []  # (after index, before position)
+        for c in after_nodes[a_parent_i].children:
+            if not c.is_named:
+                continue
+            ai = after_index.get(c.id)
+            bi = mapping.get(ai) if ai is not None else None
+            if bi is not None and bi in before_position:
+                kids.append((ai, before_position[bi]))
+
+        if len(kids) < 2:
+            continue
+        stayed = _longest_increasing(kids)
+        out.update(ai for ai, _ in kids if ai not in stayed)
+    return out
+
+
+def _longest_increasing(pairs: Sequence[Tuple[int, int]]) -> Set[int]:
+    """First elements of one longest subsequence increasing in the second."""
+    from bisect import bisect_left
+
+    tail_values: List[int] = []
+    tail_items: List[int] = []
+    previous = [-1] * len(pairs)
+    for i, (_, value) in enumerate(pairs):
+        k = bisect_left(tail_values, value)
+        if k:
+            previous[i] = tail_items[k - 1]
+        if k == len(tail_values):
+            tail_values.append(value)
+            tail_items.append(i)
+        else:
+            tail_values[k] = value
+            tail_items[k] = i
+
+    kept: Set[int] = set()
+    i = tail_items[-1] if tail_items else -1
+    while i >= 0:
+        kept.add(pairs[i][0])
+        i = previous[i]
+    return kept
 
 
 def changed_node_indices(

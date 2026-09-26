@@ -4,10 +4,10 @@
 > once numbers exist. Nothing here is final, and several items are deliberately marked as arms of an
 > experiment rather than as decisions.
 >
-> **Four inputs.** [Feature_List.md](Feature_List.md) and
-> [Feature_Explanations.md](Feature_Explanations.md) are the literature survey of what other papers
-> use. [AST_DATA_AVAILABILITY.md](AST_DATA_AVAILABILITY.md) settles where the source code comes
-> from. [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) settles what we already have. This document is
+> **Four inputs.** [Feature_List.md](../Feature/Feature_List.md) and
+> [Feature_Explanations.md](../Feature/Feature_Explanations.md) are the literature survey of what other papers
+> use. [AST_DATA_AVAILABILITY.md](../AST/AST_DATA_AVAILABILITY.md) settles where the source code comes
+> from. [FEATURE_INVENTORY.md](../Feature/FEATURE_INVENTORY.md) settles what we already have. This document is
 > the synthesis: the algorithm, and the three node specifications.
 >
 > Written 2026-09-21.
@@ -109,11 +109,11 @@ evidence favours it. CodeBERT becomes arm two.
 
 | | Settled in |
 |---|---|
-| `git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'` per repository | [AST_DATA_AVAILABILITY §7](AST_DATA_AVAILABILITY.md#7-where-the-before-and-after-come-from) |
-| Anchor is `merge-base(default_branch, pr_head)` to `pr_head` | [§2.3](AST_DATA_AVAILABILITY.md#23-the-definition-of-before-is-a-real-decision-with-a-train-and-serve-consequence) |
-| Parser is tree-sitter, Java only for now | [§8](AST_DATA_AVAILABILITY.md#8-choosing-the-parser) |
-| `previous_filename` must be collected for renames | [§5](AST_DATA_AVAILABILITY.md#5-four-defects-found-while-checking) |
-| `_dict_to_hetero_data` must carry line spans | [§12.4](AST_DATA_AVAILABILITY.md#124-the-chain-from-mask-to-annotation) |
+| `git fetch origin '+refs/pull/*/head:refs/remotes/origin/pr/*'` per repository | [AST_DATA_AVAILABILITY §7](../AST/AST_DATA_AVAILABILITY.md#7-where-the-before-and-after-come-from) |
+| Anchor is `merge-base(default_branch, pr_head)` to `pr_head` | [§2.3](../AST/AST_DATA_AVAILABILITY.md#23-the-definition-of-before-is-a-real-decision-with-a-train-and-serve-consequence) |
+| Parser is tree-sitter, Java only for now | [§8](../AST/AST_DATA_AVAILABILITY.md#8-choosing-the-parser) |
+| `previous_filename` must be collected for renames | [§5](../AST/AST_DATA_AVAILABILITY.md#5-four-defects-found-while-checking) |
+| `_dict_to_hetero_data` must carry line spans | [§12.4](../AST/AST_DATA_AVAILABILITY.md#124-the-chain-from-mask-to-annotation) |
 
 ### 2.2 The algorithm
 
@@ -180,7 +180,7 @@ fall back to qualified-name matching when the mapping is absent.
 could not parse. A threshold on ERROR coverage is needed. Measure the distribution before choosing
 one, the same discipline as the node-count cap.
 
-**No size cap.** Per [EXTENDING_THE_GNN §5.4.2](../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all).
+**No size cap.** Per [EXTENDING_THE_GNN §5.4.2](../../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all).
 Measure the distribution first and handle the tail with node-budget batching.
 
 **Determinism.** Every step above is deterministic given the same two commits. This is deliberate and
@@ -257,7 +257,7 @@ report prints.
 | **Kind histogram** | `n_IfStatement`, `n_TryStatement`, `n_CatchClause`, `n_Loop`, `n_Return`, `n_MethodInvocation` | parser | Xu's `ck` extras: quantity of returns, quantity of loops |
 | **Entropy** | `change_entropy` over the method's changed lines | derived | Kamei `Entropy`, re-derived at method scale |
 | **Status** | `change_kind`, `parse_ok` | tree diff | ours |
-| **Inherited** | `is_test`, `is_config`, `is_source` | carried from the `file` node | reuse, see [FEATURE_INVENTORY §7](FEATURE_INVENTORY.md#7-what-the-method-node-can-reuse) |
+| **Inherited** | `is_test`, `is_config`, `is_source` | carried from the `file` node | reuse, see [FEATURE_INVENTORY §7](../Feature/FEATURE_INVENTORY.md#7-what-the-method-node-can-reuse) |
 | **Identity text** | bag-of-words or 32-dim embedding of the **method name, return type, and parameter types** | parser | **Xu §10.2**, IVDetect F3 |
 | **Broadcast context** | the PR node's context vector, concatenated | copy | **Xu §10.4**, the LDA topic attached to every node |
 
@@ -272,7 +272,7 @@ and language keywords. This is not a vague "embed the signature", it is a define
 **On what we are not putting here.** No body embedding. The body is represented by the `ast` nodes,
 and the existing CodeBERT wrapper truncates at 128 tokens, which would reduce a 50-line method to its
 declaration line. Recorded as a contingency in
-[FEATURE_INVENTORY D4](FEATURE_INVENTORY.md#11-decisions-this-raises), not as a plan.
+[FEATURE_INVENTORY D4](../Feature/FEATURE_INVENTORY.md#11-decisions-this-raises), not as a plan.
 
 ---
 
@@ -331,7 +331,7 @@ wants. Carrying both costs two integers.
 
 **Tier 3 is deliberately not stored.** Keeping the node's source text would multiply storage for
 something reconstructible from the span plus the file, and the file is one `git show` away. See
-[AST_DATA_AVAILABILITY §2.2](AST_DATA_AVAILABILITY.md#22-do-not-store-the-content-store-what-you-derive-from-it).
+[AST_DATA_AVAILABILITY §2.2](../AST/AST_DATA_AVAILABILITY.md#22-do-not-store-the-content-store-what-you-derive-from-it).
 
 ### 4.3 How a mask becomes a line, concretely
 
@@ -358,7 +358,7 @@ L6  return store.get(key);          return_statement         L6-6   b118-140
 Steps 5 and 6 use different fields of the same span, which is why both are carried.
 
 Three things break this chain, all documented in
-[AST_DATA_AVAILABILITY §12.4](AST_DATA_AVAILABILITY.md#124-the-chain-from-mask-to-annotation): the
+[AST_DATA_AVAILABILITY §12.4](../AST/AST_DATA_AVAILABILITY.md#124-the-chain-from-mask-to-annotation): the
 loader currently drops everything except `x` and `edge_index`, deleted nodes have no after-side line,
 and GitHub only renders annotations on lines inside the diff.
 
@@ -367,11 +367,11 @@ and GitHub only renders annotations on lines inside the diff.
 **The type vocabulary is a versioned artefact.** `type_id` indexes a learned embedding, so if a
 grammar update shifts the mapping between training and inference, every row silently means something
 else. Generate once, write to a file, hash it, store the hash with `graph_version`. Same bug class as
-issue 8 in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md).
+issue 8 in [KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md).
 
 **Two spans, not one.** A deleted node has no after-side line; a moved node has two. Both nullable,
 at least one non-null. See
-[AST_DATA_AVAILABILITY §12.3](AST_DATA_AVAILABILITY.md#123-one-span-is-not-enough).
+[AST_DATA_AVAILABILITY §12.3](../AST/AST_DATA_AVAILABILITY.md#123-one-span-is-not-enough).
 
 ---
 
@@ -399,7 +399,7 @@ That is a direct human-generated risk signal.
 **It corroborates the process-risk axis.** Li found convention-violation comments concentrate on
 external contributors (83.9%, 60.1%, 80.7%) and on a contributor's **first five submissions** (68.4%,
 75.1%, 91.9%). That is independent evidence for what our coarse head is meant to capture
-([EXTENDING_THE_GNN, the two axes](../EXTENDING_THE_GNN.md#the-two-axes)).
+([EXTENDING_THE_GNN, the two axes](../../EXTENDING_THE_GNN.md#the-two-axes)).
 
 ### 5.2 Node features
 
@@ -497,7 +497,7 @@ Three options, and only one is right.
 sample, and set the presence flag accordingly. The model then learns to operate with and without
 them. This is not a new technique and it fits the architecture we already have, because the per-type
 readout already emits presence flags for empty node types
-([EXTENDING_THE_GNN §5.5](../EXTENDING_THE_GNN.md#55-the-readout-and-why-depth-is-no-longer-the-question)).
+([EXTENDING_THE_GNN §5.5](../../EXTENDING_THE_GNN.md#55-the-readout-and-why-depth-is-no-longer-the-question)).
 
 **Evaluate T0 and T1 separately and report both.** The interesting number is the delta: how much does
 review discussion improve the risk estimate. Nobody in the surveyed literature reports that, because

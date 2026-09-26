@@ -5,8 +5,8 @@
 > lands on.
 >
 > Companions: [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) is what exists today.
-> [NODE_FEATURE_DESIGN.md](NODE_FEATURE_DESIGN.md) is the design reasoning for the new node types.
-> [AST_DATA_AVAILABILITY.md](AST_DATA_AVAILABILITY.md) is where the source code comes from.
+> [NODE_FEATURE_DESIGN.md](../Graph/NODE_FEATURE_DESIGN.md) is the design reasoning for the new node types.
+> [AST_DATA_AVAILABILITY.md](../AST/AST_DATA_AVAILABILITY.md) is where the source code comes from.
 > This document is the thing to review before code lands.
 >
 > Written 2026-09-22.
@@ -193,7 +193,7 @@ argument that `ast` nodes add something new rather than duplicating this channel
 
 ## 7. Blocks M and A: the new node types
 
-Full specification in [NODE_FEATURE_DESIGN.md](NODE_FEATURE_DESIGN.md) §3 and §4. Summarised here so
+Full specification in [NODE_FEATURE_DESIGN.md](../Graph/NODE_FEATURE_DESIGN.md) §3 and §4. Summarised here so
 this document is self-contained.
 
 **`method` node**, one per changed method, about 30 numbers plus text:

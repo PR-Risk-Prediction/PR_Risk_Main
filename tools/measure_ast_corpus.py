@@ -142,8 +142,14 @@ def measure(
     change_kinds: Counter = Counter()
 
     files_seen = files_parse_failed = 0
+    files_degraded = files_before_unknown = 0
     prs_with_java = prs_without_java = 0
     prs_failed = 0
+    # A PR that raised something other than SourceUnavailable. Counted and
+    # logged instead of ending the run: at 0.39 PR/s one bad PR could otherwise
+    # throw away hours of work before summary.json is written.
+    prs_errored = 0
+    errored_prs: List[int] = []
     started = time.time()
 
     with open(records_path, "w", encoding="utf-8") as sink:
@@ -155,49 +161,76 @@ def measure(
             t0 = time.time()
             ast_total = method_total = 0
             file_count = 0
+            pr_actions: Counter = Counter()
+            pr_kinds: Counter = Counter()
+            pr_method_sizes: List[int] = []
+            pr_degraded = pr_before_unknown = pr_parse_failed = 0
             try:
                 versions = versions_for_pr(provider, doc, java_only=True)
+
+                for path, pair in versions.items():
+                    if pair.before_unknown:
+                        # The file existed before but its old version is lost.
+                        # Parsing only the after side would report every method
+                        # as new, so it is left out and counted.
+                        pr_before_unknown += 1
+                        continue
+                    before = parser.parse(pair.before, path) if pair.before else None
+                    after = parser.parse(pair.after, path) if pair.after else None
+                    if before is None and after is None:
+                        continue
+                    file_count += 1
+                    if (before is not None and not before.parse_ok) or (
+                        after is not None and not after.parse_ok
+                    ):
+                        pr_parse_failed += 1
+
+                    diff = diff_trees(before, after, path)
+                    pruned = prune_file(diff)
+                    if pruned.degraded:
+                        pr_degraded += 1
+                    nodes = build_file_nodes(pruned, parser.vocabulary, after, before, {})
+
+                    ast_total += len(nodes.ast_nodes)
+                    method_total += len(nodes.methods)
+                    for node in nodes.ast_nodes:
+                        pr_actions[node.action.value] += 1
+                    for method in nodes.methods:
+                        pr_kinds[method.change_kind] += 1
+                    for method in pruned.methods:
+                        if method.nodes:
+                            pr_method_sizes.append(len(method.nodes))
             except SourceUnavailable as exc:
                 prs_failed += 1
                 logger.debug("PR #%s unavailable: %s", pr_number, exc)
                 continue
+            except Exception:
+                prs_errored += 1
+                errored_prs.append(pr_number)
+                logger.exception("PR #%s failed; counted and skipped", pr_number)
+                continue
+
+            # Only a PR that completed contributes, so a failure half way
+            # through cannot leave a partial count in the totals.
+            files_seen += file_count
+            files_parse_failed += pr_parse_failed
+            files_degraded += pr_degraded
+            files_before_unknown += pr_before_unknown
+            actions.update(pr_actions)
+            change_kinds.update(pr_kinds)
+            per_method_nodes.extend(pr_method_sizes)
 
             if not versions:
                 prs_without_java += 1
                 sink.write(
                     json.dumps(
-                        {"pr": pr_number, "java_files": 0, "ast": 0, "methods": 0}
+                        {"pr": pr_number, "java_files": 0, "ast": 0, "methods": 0,
+                         "before_unknown": pr_before_unknown}
                     )
                     + "\n"
                 )
                 sink.flush()
                 continue
-
-            for path, pair in versions.items():
-                before = parser.parse(pair.before, path) if pair.before else None
-                after = parser.parse(pair.after, path) if pair.after else None
-                if before is None and after is None:
-                    continue
-                files_seen += 1
-                file_count += 1
-                if (before is not None and not before.parse_ok) or (
-                    after is not None and not after.parse_ok
-                ):
-                    files_parse_failed += 1
-
-                diff = diff_trees(before, after, path)
-                pruned = prune_file(diff)
-                nodes = build_file_nodes(pruned, parser.vocabulary, after, before, {})
-
-                ast_total += len(nodes.ast_nodes)
-                method_total += len(nodes.methods)
-                for node in nodes.ast_nodes:
-                    actions[node.action.value] += 1
-                for method in nodes.methods:
-                    change_kinds[method.change_kind] += 1
-                for method in pruned.methods:
-                    if method.nodes:
-                        per_method_nodes.append(len(method.nodes))
 
             elapsed = time.time() - t0
             prs_with_java += 1
@@ -212,6 +245,8 @@ def measure(
                         "ast": ast_total,
                         "methods": method_total,
                         "seconds": round(elapsed, 3),
+                        "degraded_files": pr_degraded,
+                        "before_unknown_files": pr_before_unknown,
                     }
                 )
                 + "\n"
@@ -240,8 +275,12 @@ def measure(
         "prs_with_java": prs_with_java,
         "prs_without_java": prs_without_java,
         "prs_failed": prs_failed,
+        "prs_errored": prs_errored,
+        "errored_prs": errored_prs,
         "files_seen": files_seen,
         "files_parse_failed": files_parse_failed,
+        "files_degraded": files_degraded,
+        "files_before_unknown": files_before_unknown,
         "parse_failure_rate": round(files_parse_failed / files_seen, 5)
         if files_seen
         else 0.0,
@@ -269,11 +308,14 @@ def report(summary: Dict) -> None:
     print(f"  with Java files      : {summary['prs_with_java']:,}")
     print(f"  no Java files        : {summary['prs_without_java']:,}")
     print(f"  head unavailable     : {summary['prs_failed']:,}")
+    print(f"  errored, skipped     : {summary.get('prs_errored', 0):,}")
     print(f"  file versions parsed : {summary['files_seen']:,}")
     print(
         f"  parse failures       : {summary['files_parse_failed']:,} "
         f"({summary['parse_failure_rate']:.3%})"
     )
+    print(f"  degraded (too large) : {summary.get('files_degraded', 0):,} files")
+    print(f"  old version unknown  : {summary.get('files_before_unknown', 0):,} files")
     print(
         f"  wall time            : {summary['wall_seconds']/60:.1f} min "
         f"({summary['prs_per_second']:.2f} PR/s)"

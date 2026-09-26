@@ -18,8 +18,7 @@ import logging
 import os
 import subprocess
 from dataclasses import dataclass
-from functools import lru_cache
-from typing import Dict, Optional, Sequence
+from typing import Dict, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -44,10 +43,16 @@ class FileVersions:
     after: Optional[bytes]
     before_path: Optional[str] = None
     after_path: Optional[str] = None
+    # The file existed before the PR but its old version could not be found,
+    # typically a rename whose old path was neither stored nor recoverable.
+    # `before` is None here, but this is NOT an addition, and a caller that
+    # treats it as one reports every method in the file as new. Skip it or
+    # count it separately.
+    before_unknown: bool = False
 
     @property
     def is_added(self) -> bool:
-        return self.before is None and self.after is not None
+        return self.before is None and self.after is not None and not self.before_unknown
 
     @property
     def is_removed(self) -> bool:
@@ -75,6 +80,11 @@ class GitSourceProvider:
             raise SourceUnavailable(f"Not a git clone: {repo_path}")
         self.repo_path = os.path.abspath(repo_path)
         self._batch: Optional[subprocess.Popen] = None
+        # Per instance, not functools.lru_cache: a cache on the method lives on
+        # the class and holds every provider alive, so __del__ never ran and the
+        # cat-file process was never closed.
+        self._merge_bases: Dict[str, str] = {}
+        self._renames: Dict[Tuple[str, str], Dict[str, str]] = {}
         self._default_branch = default_branch or self._detect_default_branch()
         logger.debug(
             "GitSourceProvider on %s, default branch %s",
@@ -87,30 +97,52 @@ class GitSourceProvider:
     def _git(
         self, args: Sequence[str], binary: bool = False, timeout: int = 120
     ) -> Optional[bytes]:
-        """Run git. Returns None on a non-zero exit rather than raising."""
-        proc = subprocess.run(
-            ["git", "-C", self.repo_path, *args],
-            capture_output=True,
-            timeout=timeout,
-        )
+        """
+        Run git. Returns None on a non-zero exit, which callers treat as "not
+        found". A timeout is different, since the answer is unknown rather than
+        negative, so it raises SourceUnavailable, which callers already handle
+        per pull request. Left alone it was a `TimeoutExpired` that nothing
+        caught, which could end a multi-hour run.
+
+        `binary` is kept for callers; output is always bytes.
+        """
+        try:
+            proc = subprocess.run(
+                ["git", "-C", self.repo_path, *args],
+                capture_output=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise SourceUnavailable(
+                f"git {args[0]} timed out after {timeout}s in {self.repo_path}"
+            ) from exc
         if proc.returncode != 0:
             return None
-        return proc.stdout if binary else proc.stdout
+        return proc.stdout
 
     def _detect_default_branch(self) -> str:
-        """Ask the clone which branch is default, then fall back to a known list."""
+        """
+        The default branch as the remote has it, for example `origin/trunk`.
+
+        The remote-tracking ref, not the local branch of the same name. A fetch
+        updates `origin/trunk`, but the local `trunk` moves only when someone
+        pulls, so it goes stale. A merge base taken against a stale branch
+        sweeps other people's commits into a newer PR's diff. The local branch
+        is used only when the clone has no remote at all.
+        """
         out = self._git(["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"])
         if out:
             name = out.decode("utf-8", "replace").strip()
-            if name:
-                return name.rsplit("/", 1)[-1]
+            if name.startswith("refs/remotes/"):
+                return name[len("refs/remotes/"):]
 
         for candidate in DEFAULT_BRANCH_CANDIDATES:
-            if self._git(["rev-parse", "--verify", "--quiet", candidate]):
-                return candidate
             remote_ref = f"origin/{candidate}"
             if self._git(["rev-parse", "--verify", "--quiet", remote_ref]):
                 return remote_ref
+        for candidate in DEFAULT_BRANCH_CANDIDATES:
+            if self._git(["rev-parse", "--verify", "--quiet", candidate]):
+                return candidate
 
         raise SourceUnavailable(
             f"Could not determine the default branch of {self.repo_path}. "
@@ -148,7 +180,6 @@ class GitSourceProvider:
             f"Run tools/fetch_pr_refs.py for this repository."
         )
 
-    @lru_cache(maxsize=4096)
     def merge_base(self, head_sha: str) -> str:
         """
         Where the pull request branched from the default branch.
@@ -156,12 +187,65 @@ class GitSourceProvider:
         This is the `before` anchor. Not the parent of the first commit, which for
         a long-lived branch can sit far behind and would sweep in other people's
         work.
+
+        A PR merged with a real merge commit needs care. Its head is then part
+        of the default branch, so git's merge base of today's branch and the
+        head is the head itself, and before would equal after. So in that case
+        the branch is taken as it stood just before the merge: the first parent
+        of the merge commit that brought the head in.
         """
-        out = self._git(["merge-base", self._default_branch, head_sha])
+        cached = self._merge_bases.get(head_sha)
+        if cached is not None:
+            return cached
+
+        branch = self._default_branch
+        head = self._rev_parse(head_sha)
+        out = self._git(["merge-base", branch, head])
         if not out:
+            raise SourceUnavailable(f"No merge base between {branch} and {head[:10]}")
+        base = out.decode().strip()
+
+        if base == head:
+            base = self._base_before_merge(head, branch)
+
+        self._merge_bases[head_sha] = base
+        return base
+
+    def _base_before_merge(self, head: str, branch: str) -> str:
+        """
+        The fork point of a PR whose head is already on the default branch.
+
+        Walking the branch's first-parent history back from its tip, the oldest
+        commit that contains the head is the merge commit M. Its first parent is
+        the branch just before the merge, and the merge base of that with the
+        head is where the PR branched off.
+        """
+        out = self._git(
+            ["rev-list", "--first-parent", "--ancestry-path", "--reverse", f"{head}..{branch}"]
+        )
+        commits = out.decode().split() if out else []
+        if not commits:
             raise SourceUnavailable(
-                f"No merge base between {self._default_branch} and {head_sha[:10]}"
+                f"{head[:10]} is the tip of {branch}, so there is no merge commit "
+                f"to recover the base from"
             )
+        before_merge = self._rev_parse(f"{commits[0]}^1")
+        out = self._git(["merge-base", before_merge, head])
+        base = out.decode().strip() if out else ""
+        if not base or base == head:
+            # The head sits on the first-parent line itself, as after a
+            # fast-forward. Where it branched cannot be told from history, and
+            # an empty diff would read as "no changes", so fail instead.
+            raise SourceUnavailable(
+                f"{head[:10]} landed on {branch} without a merge commit; "
+                f"its base cannot be recovered"
+            )
+        return base
+
+    def _rev_parse(self, rev: str) -> str:
+        out = self._git(["rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"])
+        if not out:
+            raise SourceUnavailable(f"Unknown commit {rev}")
         return out.decode().strip()
 
     # ---------------------------------------------------------------- content
@@ -195,7 +279,7 @@ class GitSourceProvider:
         """
         proc = self._batch_reader()
         if proc.poll() is not None:  # died, fall back and let it restart later
-            self._batch = None
+            self._discard_batch()
             return self._git(["show", f"{sha}:{path}"], binary=True)
 
         try:
@@ -204,7 +288,7 @@ class GitSourceProvider:
 
             header = proc.stdout.readline()
             if not header:
-                self._batch = None
+                self._discard_batch()
                 return self._git(["show", f"{sha}:{path}"], binary=True)
 
             parts = header.split()
@@ -228,18 +312,47 @@ class GitSourceProvider:
             return b"".join(chunks)
         except (BrokenPipeError, ValueError, OSError) as exc:
             logger.debug("cat-file batch failed for %s:%s (%s)", sha[:10], path, exc)
-            self._batch = None
+            self._discard_batch()
             return self._git(["show", f"{sha}:{path}"], binary=True)
 
+    def _discard_batch(self) -> None:
+        """
+        Kill and reap a batch process that is being replaced.
+
+        Only dropping the reference left the old process running until the
+        interpreter exited, once per failure.
+        """
+        proc, self._batch = self._batch, None
+        if proc is None:
+            return
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except Exception:  # already gone, or not ours to wait on
+            pass
+        _close_pipes(proc)
+
     def close(self) -> None:
-        """Shut the batch process down. Safe to call more than once."""
-        if self._batch is not None:
+        """
+        Shut the batch process down. Safe to call more than once.
+
+        Closing stdin lets git exit on its own; it is killed only if it does
+        not. Both pipes are then closed, since waiting on the process does not
+        close them.
+        """
+        proc, self._batch = self._batch, None
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
             try:
-                self._batch.stdin.close()
-                self._batch.wait(timeout=5)
+                proc.wait(timeout=5)
             except Exception:
-                self._batch.kill()
-            self._batch = None
+                pass
+        _close_pipes(proc)
 
     def __enter__(self) -> "GitSourceProvider":
         return self
@@ -287,14 +400,19 @@ class GitSourceProvider:
         before: Optional[bytes] = None
         after: Optional[bytes] = None
 
+        if status == "renamed" and before_path is None:
+            # The old path was never collected, which is true of every rename in
+            # the data gathered before KNOWN_ISSUES issue 26 was fixed. Both
+            # commits are local, so ask git for it.
+            before_path = self.rename_source(base_sha, head_sha, path)
+
+        before_unknown = False
         if status != "added":
             if before_path is None:
-                # A rename whose previous_filename was never collected. Treating
-                # it as an addition fabricates a large false edit script, so the
-                # honest move is to record the gap and let the caller decide.
-                logger.debug(
-                    "Renamed file %s has no previous_filename, before side unknown", path
-                )
+                # Neither stored nor recoverable. Flagged rather than left to
+                # look like an addition. See FileVersions.before_unknown.
+                logger.debug("Renamed file %s: old path not found", path)
+                before_unknown = True
             else:
                 before = self.file_at(base_sha, before_path)
 
@@ -307,7 +425,43 @@ class GitSourceProvider:
             after=after,
             before_path=before_path if before is not None else None,
             after_path=after_path if after is not None else None,
+            before_unknown=before_unknown,
         )
+
+    def rename_source(self, base_sha: str, head_sha: str, path: str) -> Optional[str]:
+        """
+        The old path of a file renamed between two commits, from git's own rename
+        detection. None when git does not see it as a rename.
+
+        One `git diff` per commit pair, cached, because a PR asks once per renamed
+        file. `-z` keeps paths with spaces or tabs intact.
+        """
+        key = (base_sha, head_sha)
+        renames = self._renames.get(key)
+        if renames is None:
+            renames = {}
+            out = self._git(["diff", "--name-status", "-M", "-z", base_sha, head_sha])
+            fields = out.decode("utf-8", "surrogateescape").split("\0") if out else []
+            i = 0
+            while i < len(fields):
+                status = fields[i]
+                if status.startswith(("R", "C")) and i + 2 < len(fields):
+                    if status.startswith("R"):
+                        renames[fields[i + 2]] = fields[i + 1]
+                    i += 3
+                else:
+                    i += 2
+            self._renames[key] = renames
+        return renames.get(path)
+
+
+def _close_pipes(proc: subprocess.Popen) -> None:
+    for pipe in (proc.stdin, proc.stdout):
+        try:
+            if pipe is not None:
+                pipe.close()
+        except Exception:
+            pass
 
 
 def versions_for_pr(

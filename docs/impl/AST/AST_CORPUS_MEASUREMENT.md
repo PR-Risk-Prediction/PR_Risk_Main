@@ -1,12 +1,29 @@
 # AST corpus measurement: Kafka, 4,399 pull requests
 
 > **Status: result.** This is the measurement
-> [EXTENDING_THE_GNN.md §5.4.3](../EXTENDING_THE_GNN.md#543-what-we-do-instead) requires before any
+> [EXTENDING_THE_GNN.md §5.4.3](../../EXTENDING_THE_GNN.md#543-what-we-do-instead) requires before any
 > size bound is chosen. That section is explicit that a threshold must be anchored to data rather
 > than picked, after an earlier draft's caps turned out to be invented.
 >
 > Produced by `tools/measure_ast_corpus.py` on 2026-09-25 against `prism_kafka_test` and
 > `repos/kafka_repo`. Raw records in `artifacts/ast_corpus_kafka/`.
+
+> [!WARNING]
+> **The counts below are provisional.** They were produced before the fixes that followed the
+> review of PR #3. Several of those fixes change what is counted:
+>
+> - One-token edits (`<` to `<=`, `int` to `long`, `private` to `public`) and swapped statements
+>   were invisible, so those methods are missing. 39 PRs that touched Java produced no nodes at
+>   all; two checked by hand were exactly these edits.
+> - Overloads and constructors were merged into one method node.
+> - Every renamed file was treated as added, because `previous_filename` was never collected. So
+>   the added-method share below (72%) includes all renamed files.
+> - The construct counts (`n_if`, `n_loop` and the rest) were zero for every method in an added
+>   file.
+>
+> Parse failures (0) and the conclusions about the size distribution are not expected to change.
+> The run will be repeated with the fixed pipeline, using the pinned `lizard==1.21.0`; this run
+> used 1.24.0.
 
 ---
 
@@ -65,7 +82,7 @@ Only **11 pull requests in the whole corpus exceed 20,000 nodes**, and exactly o
 This is a long thin tail, not a broad heavy one.
 
 **A cap on the mean would be the wrong instrument**, exactly as
-[§5.4.2](../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) argued. A cap low enough to
+[§5.4.2](../../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) argued. A cap low enough to
 constrain the 0.3% would truncate the 99.7% that need no constraint at all.
 
 **Node-budget batching is confirmed as the right one, and is comfortable.** With the current
@@ -136,7 +153,7 @@ changed, such as a renamed identifier, rather than deleted and reinserted.
 | deleted | 8,400 | 3.1% |
 
 72% of method nodes come from added files. Those files emit no `ast` nodes by the decision in
-[NODE_FEATURE_DESIGN §2.3a](NODE_FEATURE_DESIGN.md#23a-added-files-emit-method-nodes-but-no-ast-nodes),
+[NODE_FEATURE_DESIGN §2.3a](../Graph/NODE_FEATURE_DESIGN.md#23a-added-files-emit-method-nodes-but-no-ast-nodes),
 but they do emit method nodes carrying real complexity and size measurements, which is the intent.
 
 ---

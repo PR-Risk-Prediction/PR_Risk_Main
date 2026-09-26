@@ -22,6 +22,7 @@ truncating trees and breaking the line-level explanation. See section 5.4.2.
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
@@ -171,6 +172,10 @@ class PrunedFile:
     path: str
     methods: List[PrunedMethod] = field(default_factory=list)
     parse_ok: bool = True
+    # The differ skipped its bottom-up phase because the file was very large,
+    # so the same edit can come out with more changed nodes than in a small
+    # file. Carried through so affected files can be found and counted.
+    degraded: bool = False
 
     @property
     def total_nodes(self) -> int:
@@ -222,6 +227,69 @@ def _owner_of(node, methods: Sequence[MethodDecl]) -> MethodDecl:
     return best if best is not None else methods[-1]
 
 
+def _pair_methods(
+    diff: DiffResult,
+    after_methods: Sequence[MethodDecl],
+    before_methods: Sequence[MethodDecl],
+    after_at: Dict[int, int],
+    before_at: Dict[int, int],
+) -> Tuple[Dict[int, int], Dict[int, int]]:
+    """
+    Pair each after-side method with its before-side version, by list position.
+
+    First through the diff mapping: if a method's declaration node mapped, the
+    two declarations are the same method, whatever its name or parameters
+    became. That keeps a rename as one `renamed` method rather than an added
+    one plus a deleted one.
+
+    Then, for methods still unpaired, by signature, meaning name plus parameter
+    types, and only where that signature is unique on both sides. Overloads and
+    constructors differ in their parameters, so they no longer collide.
+
+    The file scopes always pair with each other.
+    """
+    after_to_before: Dict[int, int] = {}
+    before_to_after: Dict[int, int] = {}
+
+    def pair(a: int, b: int) -> None:
+        after_to_before[a] = b
+        before_to_after[b] = a
+
+    before_by_index = {
+        before_at[m.node.id]: pos
+        for pos, m in enumerate(before_methods)
+        if not m.is_file_scope and m.node.id in before_at
+    }
+    for a_pos, method in enumerate(after_methods):
+        if method.is_file_scope:
+            continue
+        ai = after_at.get(method.node.id)
+        bi = diff.mapping.get(ai) if ai is not None else None
+        b_pos = before_by_index.get(bi) if bi is not None else None
+        if b_pos is not None and b_pos not in before_to_after:
+            pair(a_pos, b_pos)
+
+    def unique(methods: Sequence[MethodDecl], taken: Dict[int, int]) -> Dict[str, int]:
+        seen: Dict[str, List[int]] = defaultdict(list)
+        for pos, m in enumerate(methods):
+            if not m.is_file_scope and pos not in taken:
+                seen[m.signature].append(pos)
+        return {sig: found[0] for sig, found in seen.items() if len(found) == 1}
+
+    free_before = unique(before_methods, before_to_after)
+    for signature, a_pos in unique(after_methods, after_to_before).items():
+        b_pos = free_before.get(signature)
+        if b_pos is not None:
+            pair(a_pos, b_pos)
+
+    a_scope = next((i for i, m in enumerate(after_methods) if m.is_file_scope), None)
+    b_scope = next((i for i, m in enumerate(before_methods) if m.is_file_scope), None)
+    if a_scope is not None and b_scope is not None:
+        pair(a_scope, b_scope)
+
+    return after_to_before, before_to_after
+
+
 def prune_file(
     diff: DiffResult,
     ast_nodes_for_added_files: Optional[bool] = None,
@@ -246,6 +314,7 @@ def prune_file(
         path=diff.path,
         parse_ok=(after.parse_ok if after is not None else True)
         and (before.parse_ok if before is not None else True),
+        degraded=diff.degraded,
     )
 
     after_nodes = list(iter_named(after.root)) if after is not None else []
@@ -264,30 +333,30 @@ def prune_file(
     # after index -> before index, and the reverse for deleted-node lookup
     reverse = {b: a for a, b in diff.mapping.items()}
 
-    # ---------------------------------------------------------------- group
-    # method key -> (after method, before method, retained after idx, retained before idx)
-    buckets: Dict[str, Dict] = {}
+    # Which before-side method each after-side method is. Paired through the
+    # diff mapping, never by name alone: overloads and constructors share a
+    # name, and a renamed method changes it.
+    after_to_before, before_to_after = _pair_methods(
+        diff, after_methods, before_methods, after_at, before_at
+    )
+    after_pos = {m.node.id: i for i, m in enumerate(after_methods)}
+    before_pos = {m.node.id: i for i, m in enumerate(before_methods)}
 
-    def bucket_for(
-        method_after: Optional[MethodDecl], method_before: Optional[MethodDecl]
-    ) -> Dict:
-        name = (
-            method_after.name
-            if method_after is not None
-            else method_before.name  # type: ignore[union-attr]
-        )
-        entry = buckets.get(name)
+    # ---------------------------------------------------------------- group
+    # (after method position, before method position) -> retained indices
+    buckets: Dict[Tuple[Optional[int], Optional[int]], Dict] = {}
+
+    def bucket_for(a_pos: Optional[int], b_pos: Optional[int]) -> Dict:
+        key = (a_pos, b_pos)
+        entry = buckets.get(key)
         if entry is None:
             entry = {
-                "after": method_after,
-                "before": method_before,
+                "after": after_methods[a_pos] if a_pos is not None else None,
+                "before": before_methods[b_pos] if b_pos is not None else None,
                 "after_idx": set(),
                 "before_idx": set(),
             }
-            buckets[name] = entry
-        else:
-            entry["after"] = entry["after"] or method_after
-            entry["before"] = entry["before"] or method_before
+            buckets[key] = entry
         return entry
 
     # after-side changes: inserted, updated, moved
@@ -295,22 +364,11 @@ def prune_file(
         if action is EditAction.UNCHANGED:
             continue
         node = after_nodes[index]
-        method_after = _owner_of(node, after_methods) if after_methods else None
-        method_before = None
-        mapped = diff.mapping.get(index)
-        if mapped is not None and before_methods:
-            method_before = _owner_of(before_nodes[mapped], before_methods)
-        elif method_after is not None and before_methods:
-            # An inserted node has no counterpart, so the mapping cannot say
-            # which before-side method it belongs to. Fall back to the name.
-            # Without this, a method that only gained statements looks new.
-            method_before = next(
-                (m for m in before_methods if m.name == method_after.name), None
-            )
-        entry = bucket_for(method_after, method_before)
+        method_after = _owner_of(node, after_methods)
+        a_pos = after_pos[method_after.node.id]
+        entry = bucket_for(a_pos, after_to_before.get(a_pos))
 
-        stop = method_after.node if method_after is not None else after.root
-        for ancestor in _ancestors_within(node, stop):
+        for ancestor in _ancestors_within(node, method_after.node):
             ai = after_at.get(ancestor.id)
             if ai is not None:
                 entry["after_idx"].add(ai)
@@ -324,18 +382,11 @@ def prune_file(
         if action is not EditAction.DELETED:
             continue
         node = before_nodes[index]
-        method_before = _owner_of(node, before_methods) if before_methods else None
-        method_after = None
-        if method_before is not None and after_methods:
-            # if the containing method survived, attach the deletion to it
-            for candidate in after_methods:
-                if candidate.name == method_before.name:
-                    method_after = candidate
-                    break
-        entry = bucket_for(method_after, method_before)
+        method_before = _owner_of(node, before_methods)
+        b_pos = before_pos[method_before.node.id]
+        entry = bucket_for(before_to_after.get(b_pos), b_pos)
 
-        stop = method_before.node if method_before is not None else before.root
-        for ancestor in _ancestors_within(node, stop):
+        for ancestor in _ancestors_within(node, method_before.node):
             bi = before_at.get(ancestor.id)
             if bi is not None:
                 entry["before_idx"].add(bi)
@@ -344,10 +395,20 @@ def prune_file(
             if di is not None:
                 entry["before_idx"].add(di)
 
+    # A deleted node's ancestors usually survived: the statement went, the block
+    # and the method did not. Those ancestors are mapped, so they are emitted
+    # once, from the after side, and the deleted node hangs beneath them.
+    # Without this the deleted fragment was kept with no parent above it.
+    for entry in buckets.values():
+        for bi in entry["before_idx"]:
+            if bi in reverse:
+                entry["after_idx"].add(reverse[bi])
+
     # ---------------------------------------------------------------- emit
-    for name, entry in buckets.items():
+    for entry in buckets.values():
+        decl = entry["after"] if entry["after"] is not None else entry["before"]
         method = PrunedMethod(
-            name=name,
+            name=decl.signature,
             change_kind=_change_kind(entry),
             parse_ok=out.parse_ok,
             is_file_scope=bool(
@@ -402,7 +463,9 @@ def prune_file(
                 )
             )
 
-        _link_parents(method, local, after_nodes, before_nodes, after_at, before_at)
+        _link_parents(
+            method, local, after_nodes, before_nodes, after_at, before_at, reverse
+        )
 
         for retained in method.nodes:
             if retained.action is EditAction.INSERTED:
@@ -447,7 +510,7 @@ def _methods_only_for_added_file(
         size = sum(1 for _ in iter_named(decl.node))
         out.methods.append(
             PrunedMethod(
-                name=decl.name,
+                name=decl.signature,
                 change_kind=CHANGE_ADDED,
                 parse_ok=out.parse_ok,
                 is_file_scope=decl.is_file_scope,
@@ -511,8 +574,15 @@ def _link_parents(
     before_nodes: Sequence,
     after_at: Dict[int, int],
     before_at: Dict[int, int],
+    reverse: Dict[int, int],
 ) -> None:
-    """Fill in each retained node's parent, in the retained set's own indexing."""
+    """
+    Fill in each retained node's parent, in the retained set's own indexing.
+
+    A deleted node's parent is a before-side node. When that parent survived,
+    it was emitted from the after side instead, so the link goes to its after
+    counterpart. `reverse` maps before index to after index.
+    """
     for position, retained in enumerate(method.nodes):
         if retained.after_index is not None:
             node = after_nodes[retained.after_index]
@@ -528,4 +598,7 @@ def _link_parents(
         parent_index = lookup.get(parent.id)
         if parent_index is None:
             continue
-        retained.parent = local.get((side, parent_index), -1)
+        found = local.get((side, parent_index))
+        if found is None and side == "before" and parent_index in reverse:
+            found = local.get(("after", reverse[parent_index]))
+        retained.parent = found if found is not None else -1

@@ -13,7 +13,7 @@
 > Blue-versus-black in Table 3.1 was recovered from the PDF's per-character colour, not from reading
 > the rendered page. Measured 2026-09-21.
 >
-> Companion: [AST_DATA_AVAILABILITY.md](AST_DATA_AVAILABILITY.md) covers where the source code comes
+> Companion: [AST_DATA_AVAILABILITY.md](../AST/AST_DATA_AVAILABILITY.md) covers where the source code comes
 > from. This document covers what to compute once you have it.
 
 ---
@@ -374,7 +374,7 @@ assuming it is the same bug.
 
 ### 6.3 `textstat` is declared and never used
 
-Already in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md). Noted here because `readability_cli` is one of
+Already in [KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md). Noted here because `readability_cli` is one of
 only 13 PR features that reach the model, and it comes from a hand-rolled Coleman-Liau rather than
 the library the requirements file implies.
 
@@ -440,7 +440,7 @@ Two design points that follow from the inventory rather than from the design doc
 dict inside the encoder, fine for 20 file extensions that never change. Syntax kinds are different:
 grammar updates add and rename kinds, and `type_id` indexes an `nn.Embedding` whose rows are
 learned. If the mapping shifts between training and inference, every row silently means something
-else. Same bug class as issue 8 in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md), where risk labels are
+else. Same bug class as issue 8 in [KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md), where risk labels are
 mapped by positional index. Generate the vocabulary once, write it to a file, hash it, and store the
 hash alongside `graph_version`.
 
@@ -474,7 +474,7 @@ n_params_before / n_params_after
 ```
 
 Cheapest useful work in the whole AST plan, and it needs no parser. It is stage 1 of the staged plan
-in [EXTENDING_THE_GNN.md](../EXTENDING_THE_GNN.md#8-a-staged-plan).
+in [EXTENDING_THE_GNN.md](../../EXTENDING_THE_GNN.md#8-a-staged-plan).
 
 ### 9.2 From the parser
 
@@ -515,7 +515,7 @@ structural signal" and "structural signal of zero" stay distinguishable.
 | `tree-sitter-java` | Java grammar | no |
 | `tree-sitter-scala` | only if Scala is in scope | no |
 
-Per [AST_DATA_AVAILABILITY.md §15](AST_DATA_AVAILABILITY.md#15-decisions-taken-and-what-is-still-open),
+Per [AST_DATA_AVAILABILITY.md §15](../AST/AST_DATA_AVAILABILITY.md#15-decisions-taken-and-what-is-still-open),
 the decision is tree-sitter as the parser and Java only as the initial scope.
 
 > ### Difference from the report

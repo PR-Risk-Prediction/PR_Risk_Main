@@ -18,7 +18,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Iterator, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -100,29 +100,59 @@ class KindVocabulary:
     written to disk, and carries a digest that is stored alongside the graph
     version.
 
-    Index 0 is reserved for an unseen kind, so a grammar update adds rows rather
-    than renumbering them.
+    The committed file `java_kinds.json` beside this module is the source of
+    truth, and `JavaParser` loads it by default. Its order is the id order and
+    is never re-sorted, so ids cannot shift. A kind the installed grammar has
+    but the file lacks maps to index 0, the unknown slot, and is reported. To
+    adopt it, `extended()` appends it at the end, which gives it a new id
+    without renumbering any existing one.
+
+    Previously the list was re-sorted on every construction, so a grammar that
+    gained one kind shifted every id after it alphabetically, while the
+    docstring said the opposite.
     """
 
     UNKNOWN_ID = 0
     UNKNOWN_KIND = "<unknown>"
 
     def __init__(self, kinds: Sequence[str], abi_version: int, grammar: str = "java"):
-        # Sorted so the mapping does not depend on grammar iteration order.
-        self.kinds: Tuple[str, ...] = tuple(sorted(set(kinds)))
+        # Order is preserved exactly: it is the id order. Duplicates keep their
+        # first position.
+        seen: Dict[str, None] = {}
+        for kind in kinds:
+            seen.setdefault(kind, None)
+        self.kinds: Tuple[str, ...] = tuple(seen)
         self.abi_version = abi_version
         self.grammar = grammar
         self._index = {kind: i + 1 for i, kind in enumerate(self.kinds)}
 
     @classmethod
     def from_language(cls, language: Language, grammar: str = "java") -> "KindVocabulary":
-        kinds = [
-            language.node_kind_for_id(i)
-            for i in range(language.node_kind_count)
-            if language.node_kind_is_named(i)
-        ]
-        return cls(
-            [k for k in kinds if k], abi_version=language.abi_version, grammar=grammar
+        """
+        A fresh vocabulary from a grammar, sorted so it does not depend on the
+        grammar's internal numbering. Use this once, to create the committed
+        file; after that, load the file and use `extended()`.
+        """
+        kinds = sorted(
+            {
+                language.node_kind_for_id(i)
+                for i in range(language.node_kind_count)
+                if language.node_kind_is_named(i)
+            }
+            - {None, ""}
+        )
+        return cls(kinds, abi_version=language.abi_version, grammar=grammar)
+
+    def missing_from(self, language: Language) -> List[str]:
+        """Named kinds the grammar has that this vocabulary does not, sorted."""
+        return sorted(set(KindVocabulary.from_language(language).kinds) - set(self.kinds))
+
+    def extended(self, new_kinds: Sequence[str]) -> "KindVocabulary":
+        """A copy with unseen kinds appended at the end. Existing ids are unchanged."""
+        return KindVocabulary(
+            list(self.kinds) + [k for k in new_kinds if k not in self._index],
+            abi_version=self.abi_version,
+            grammar=self.grammar,
         )
 
     def id_for(self, kind: str) -> int:
@@ -192,10 +222,21 @@ class MethodDecl:
     span: Span
     kind: str
     is_file_scope: bool = False
+    # Parameter types, comma separated, for example "int, String...".
+    params: str = ""
 
     @property
     def signature(self) -> str:
-        return self.name
+        """
+        Name plus parameter types, for example `A.bar(int)`.
+
+        The bare name is not unique in Java: overloads share it, and so do all
+        of a class's constructors. Anything that has to tell two methods apart
+        uses this, not `name`.
+        """
+        if self.is_file_scope:
+            return self.name
+        return f"{self.name}({self.params})"
 
 
 @dataclass
@@ -210,8 +251,12 @@ class ParsedFile:
     error_bytes: int = 0
     # parse_ok says the file is usable. has_error says recovery was needed to
     # get there. They differ because a MISSING token is zero-width, so a file
-    # can be fully recovered with error_bytes == 0. Both are worth recording:
-    # the first gates whether nodes are emitted, the second is a quality signal.
+    # can be fully recovered with error_bytes == 0. Both are worth recording.
+    # parse_ok gates the `ast` nodes: a file over the error budget emits none,
+    # because a tree rebuilt around that much error is mostly recovery
+    # artefact. Its `method` nodes are still emitted, carrying parse_ok as a
+    # feature, because recovering methods from broken files is the reason
+    # tree-sitter was chosen. has_error is a quality signal only.
     has_error: bool = False
     _methods: Optional[List[MethodDecl]] = field(default=None, repr=False)
 
@@ -244,7 +289,7 @@ class JavaParser:
     ):
         self.language = Language(tree_sitter_java.language())
         self._parser = Parser(self.language)
-        self.vocabulary = vocabulary or KindVocabulary.from_language(self.language)
+        self.vocabulary = vocabulary or load_default_vocabulary(self.language)
         self.error_budget = error_budget
 
     def parse(self, source: Optional[bytes], path: str = "") -> Optional[ParsedFile]:
@@ -329,6 +374,42 @@ def _method_name(node: Node, source: bytes) -> str:
     return "<anonymous>"
 
 
+def _parameter_types(node: Node, source: bytes) -> str:
+    """
+    The declared parameter types, in order.
+
+    Read from the grammar rather than the source text, so parameter names and
+    annotations do not leak in. Two shapes need care: varargs has no `type`
+    field, and C-style `int a[]` puts its brackets after the name.
+    """
+    params = node.child_by_field_name("parameters")
+    if params is None:
+        return ""
+
+    def text(n: Node) -> str:
+        return " ".join(source[n.start_byte : n.end_byte].decode("utf-8", "replace").split())
+
+    types: List[str] = []
+    for child in params.children:
+        if child.type == "formal_parameter":
+            kind = child.child_by_field_name("type")
+            if kind is None:
+                continue
+            dims = child.child_by_field_name("dimensions")
+            types.append(text(kind) + (text(dims) if dims is not None else ""))
+        elif child.type == "spread_parameter":
+            kind = next(
+                (
+                    c for c in child.children
+                    if c.is_named and c.type not in ("modifiers", "variable_declarator")
+                ),
+                None,
+            )
+            if kind is not None:
+                types.append(text(kind) + "...")
+    return ", ".join(types)
+
+
 def _enclosing_type_name(node: Node, source: bytes) -> Optional[str]:
     """Walk up for the class or interface this method sits in, for a readable name."""
     parent = node.parent
@@ -370,6 +451,7 @@ def find_methods(root: Node, source: bytes, path: str = "") -> List[MethodDecl]:
                 node=node,
                 span=span_of(node),
                 kind=node.type,
+                params=_parameter_types(node, source),
             )
         )
 
@@ -411,6 +493,38 @@ def enclosing_method(node: Node, methods: Sequence[MethodDecl]) -> MethodDecl:
     return best if best is not None else methods[-1]
 
 
+# The committed vocabulary. Ids come from this file, not from whatever grammar
+# happens to be installed.
+DEFAULT_VOCABULARY_PATH = os.path.join(os.path.dirname(__file__), "java_kinds.json")
+
+
 def build_default_vocabulary() -> KindVocabulary:
-    """The Java vocabulary as the installed grammar defines it."""
+    """
+    The Java vocabulary as the installed grammar defines it.
+
+    For creating or refreshing `java_kinds.json` only. Code that emits nodes
+    uses `load_default_vocabulary`, so its ids do not depend on the install.
+    """
     return KindVocabulary.from_language(Language(tree_sitter_java.language()))
+
+
+def load_default_vocabulary(language: Optional[Language] = None) -> KindVocabulary:
+    """
+    The committed vocabulary, checked against the installed grammar.
+
+    Kinds the grammar has but the file lacks are logged once. They get id 0
+    until the file is extended; existing ids never move.
+    """
+    vocab = KindVocabulary.load(DEFAULT_VOCABULARY_PATH)
+    if language is not None:
+        missing = vocab.missing_from(language)
+        if missing:
+            logger.warning(
+                "%d node kind(s) in the installed grammar are not in %s and will "
+                "map to the unknown id: %s. Extend the file with "
+                "KindVocabulary.extended() if they should be learned.",
+                len(missing),
+                os.path.basename(DEFAULT_VOCABULARY_PATH),
+                ", ".join(missing[:10]),
+            )
+    return vocab
