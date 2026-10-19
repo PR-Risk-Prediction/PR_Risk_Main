@@ -74,9 +74,9 @@ what B7 and Table 7 are meant to report.
 
 The inherited model already exposes the choice. `HeteroGNN` builds either `SAGEConv` or `GATConv`
 depending on a `conv_type` argument
-([model_definition.py:72-87](../HeterogeneousGraphBuilding/graph_training/model_definition.py#L72-L87)),
+([model_definition.py:72-87](../../HeterogeneousGraphBuilding/graph_training/model_definition.py#L72-L87)),
 and the default is `"sage"` with mean aggregation
-([model_config.py](../HeterogeneousGraphBuilding/graph_training/model_config.py)). So one of the
+([model_config.py](../../HeterogeneousGraphBuilding/graph_training/model_config.py)). So one of the
 two alternatives is a flag away and has apparently never been reported.
 
 Mapping the paper's four questions onto ours, only Q1 is missing:
@@ -292,8 +292,8 @@ already there:
   Without the size penalty the trivial answer "keep everything" wins. Without the discreteness
   penalty every knob settles near a half and nothing can be thresholded.
 - Each output box carries a **location and a property**, because a mask selects both. See
-  [EXPLAINABILITY.md](EXPLAINABILITY.md#what-one-mask-actually-contains) for where the property
-  half comes from.
+  [EXPLAINABILITY.md, Appendix A](EXPLAINABILITY.md#what-one-mask-actually-contains) for where the
+  property half comes from. Masks are now the evaluation baseline, not the explanation.
 - File and method names are placeholders. The risk type names are the real four, because which
   types were predicted and which were not is part of what the figure is showing.
 
