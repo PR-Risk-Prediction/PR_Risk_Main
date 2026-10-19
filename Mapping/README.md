@@ -24,6 +24,13 @@ python Mapping/pr_commit_mapper.py apache kafka KAFKA prrisk_kafka --identify-no
 
 Positional arguments are owner, repository, project key and database.
 
+For SZZ/PR-SZZ comparisons, select `prrisk_kafka__szz` or `prrisk_kafka__pr_szz`.
+The schema is shared. PR-SZZ can additionally supply a reconstructed introducing
+PR number for rebased SHAs. The mapper checks the SZZ run status, rebuilds labels
+when the SZZ signature changes, and invalidates feature/ML collections after
+relabeling. Experiment runs share a fixed observation date. See the
+[comparison workflow](../SZZAnalysis/README.md).
+
 | Flag | Effect |
 |---|---|
 | `--identify-non-buggy` | Also build the negative class. `run_pipeline.py` always passes this |

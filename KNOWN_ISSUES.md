@@ -1,12 +1,24 @@
 # Known issues in the inherited code
 
-Bugs and mismatches found while reading the previous project's implementation. **None of these is
-fixed.** They are recorded so they are on the record rather than rediscovered later, and so that a
-decision to fix one is a deliberate act with a date against it.
+Bugs and mismatches found while reading the previous project's implementation.
+The tables below preserve the original findings; the dated updates state which
+parts have since been addressed.
 
-The migration carried five runtime fixes only, listed in [ATTRIBUTION.md](ATTRIBUTION.md). Nothing
-that changes a label, a feature value or a model has been touched, so that a reproduction of their
-reported result stays honest.
+## Update 2026-09-21
+
+The SZZ/PR-SZZ comparison workflow fixes the stage-3 part of issue 1 (REST and CSV
+resolution formats), issues 4 and 5 (preserved files and per-issue pairs), and issue
+14 when run through the shared orchestrator (diagnostics use the selected database
+and are replaced on rerun). Other downstream readers of Jira raw data still need
+their own normalization. PR-SZZ enrichment addresses issue 11 for comparison runs,
+including GraphQL pagination beyond REST's commit limit. Experiment snapshots
+freeze the observation date for issue 18. Changed labels invalidate features.
+The mapping CLI now reads the configured observation period; other existing
+mapping policy limitations remain. See [SZZAnalysis/README.md](SZZAnalysis/README.md).
+
+The original migration carried five runtime fixes, listed in [ATTRIBUTION.md](ATTRIBUTION.md).
+The subsequent comparison changes above can affect the recovered corpus and stored evidence;
+recompute both methods rather than mixing historical and newly generated results.
 
 Full detail with file and line citations is in `docs/PIPELINE.md` §15,
 `docs/FEATURE_EXTRACTION.md` §11 and `docs/MULTI_LABEL_PIPELINE.md` §11.

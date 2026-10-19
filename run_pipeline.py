@@ -1,157 +1,122 @@
-"""Main orchestrator to run the PRism data-collection and feature-extraction pipeline.
+"""Collect PR data and build compatible datasets with SZZ, PR-SZZ, or both."""
 
-This script invokes the collection, SZZ analysis, mapping and feature extraction
-steps in sequence. It is an entry point for end-to-end runs and accepts simple
-CLI arguments to select repository/project targets.
-"""
-
-import subprocess
-import os
-import sys
-import logging
 import argparse
-from config.config_loader import get_jira_base_url
+import logging
+import os
+from pathlib import Path
+import subprocess
+import sys
+
 from dotenv import load_dotenv
+from pymongo import MongoClient
+from config.config_loader import get_jira_base_url, get_mongo_connection_string
+from SZZAnalysis.experiments import prepare_databases
+from SZZAnalysis.compare_szz import compare_databases
 
 logger = logging.getLogger(__name__)
-
-# Load .env into the environment so subprocesses see the same variables
+ROOT = Path(__file__).resolve().parent
 load_dotenv()
 
-def run_command(command: list, env: dict = None):
-    """Runs a command and logs its output. Accepts an optional env dict."""
-    logger.info(f"Running command: {' '.join(command)}")
-    try:
-        subprocess.run(command, check=True, env=env)
-    except subprocess.CalledProcessError as e:
-        logger.error(f"Command failed with error: {e}")
-        raise
 
-def clone_repo_if_not_exists(repo_owner: str, repo_name: str, repo_path: str):
-    """Clones the repository if it doesn't exist locally."""
-    if os.path.isdir(repo_path):
-        logger.info(f"Repository already exists at {repo_path}. Skipping clone.")
+def run_command(command, env=None):
+    logger.info('Running: %s', ' '.join(command))
+    process_env = os.environ.copy() if env is None else env.copy()
+    # Existing stage scripts import config from the repository root.
+    process_env['PYTHONPATH'] = str(ROOT) + os.pathsep + process_env.get('PYTHONPATH', '')
+    subprocess.run(command, check=True, env=process_env, cwd=ROOT)
+
+
+def clone_repo_if_not_exists(repo_owner, repo_name, repo_path):
+    if (Path(repo_path) / '.git').exists():
         return
-    
-    logger.info(f"Repository not found at {repo_path}. Cloning...")
-    repo_url = f"https://github.com/{repo_owner}/{repo_name}.git"
-    clone_cmd = ["git", "clone", repo_url, repo_path]
-    run_command(clone_cmd)
-    logger.info("Repository cloned successfully.")
+    if Path(repo_path).exists():
+        raise ValueError(f'{repo_path} exists but is not a Git clone')
+    run_command(['git', 'clone', f'https://github.com/{repo_owner}/{repo_name}.git', repo_path])
+
+
+def run_stage(script, *args):
+    run_command([sys.executable, str(ROOT / script), *map(str, args)])
+
+
+def collect_inputs(args):
+    jira_env = os.environ.copy()
+    configured_jira = get_jira_base_url()
+    if args.repo_owner.lower() == 'apache' and configured_jira and 'jenkins' in configured_jira:
+        jira_env['JIRA_BASE_URL'] = 'https://issues.apache.org/jira'
+    run_command([sys.executable, str(ROOT / 'DataCollection/IssueCollection/jira_issue_collector.py'),
+                 args.project_key, args.db_name], env=jira_env)
+    if any(value for key, value in os.environ.items() if key.startswith('GITHUB_TOKEN')):
+        run_stage('DataCollection/PRCollection/github_pr_collector.py',
+                  args.repo_owner, args.repo_name, args.db_name)
+    else:
+        logger.warning('No GitHub token: using previously collected PRs')
+
+
+def run_dataset(args, method, database):
+    szz_options = ['--method', method, '--repo-owner', args.repo_owner, '--repo-name', args.repo_name]
+    if args.force:
+        szz_options.append('--force')
+    if args.no_fetch_pr_heads:
+        szz_options.append('--no-fetch-pr-heads')
+    run_stage('SZZAnalysis/szz_orchestrator.py', args.repo_path, args.project_key, database, *szz_options)
+    mapping_options = ['--identify-non-buggy']
+    if args.force:
+        mapping_options.append('--force')
+    # Keep the existing mapping policy identical for both methods. In particular,
+    # the inherited end-to-end command does not enable commit-origin validation.
+    run_stage('Mapping/pr_commit_mapper.py', args.repo_owner, args.repo_name, args.project_key,
+              database, *mapping_options)
+    if args.labels_only:
+        return
+    common = ['--repo-owner', args.repo_owner, '--repo-name', args.repo_name,
+              '--project-key', args.project_key, '--db-name', database]
+    feature_options = ['--workers', str(args.workers)]
+    if args.force:
+        feature_options.append('--force')
+    run_stage('FeatureExtraction/comprehensive_feature_extractor.py', *common, *feature_options)
+    run_stage('FeatureExtraction/ml_data_filter.py', *common, '--create-collection')
 
 
 def main():
-    parser = argparse.ArgumentParser(description="PRism Data Collection Pipeline")
-    parser.add_argument("repo_owner", help="GitHub repository owner (e.g., 'apache').")
-    parser.add_argument("repo_name", help="GitHub repository name (e.g., 'spark').")
-    parser.add_argument("project_key", help="Jira project key (e.g., 'SPARK').")
-    parser.add_argument("repo_path", help="Local path to the cloned git repository.")
-    parser.add_argument("db_name", help="Name of the MongoDB database to use.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('repo_owner')
+    parser.add_argument('repo_name')
+    parser.add_argument('project_key')
+    parser.add_argument('repo_path')
+    parser.add_argument('db_name', help='Raw input database (also the output for the legacy SZZ command)')
+    parser.add_argument('--szz-method', choices=('szz', 'pr-szz', 'both'), default='szz')
+    parser.add_argument('--skip-collection', action='store_true', help='Reuse already collected issues and PRs')
+    parser.add_argument('--skip-pr-enrichment', action='store_true', help='Reuse complete PR-SZZ metadata already collected')
+    parser.add_argument('--no-fetch-pr-heads', action='store_true', help='Require all inner commit objects to exist locally')
+    parser.add_argument('--labels-only', action='store_true', help='Stop after mapping; still compare both label datasets')
+    parser.add_argument('--force', action='store_true', help='Rebuild derived output for the selected method(s)')
+    parser.add_argument('--workers', type=int, default=4)
+    parser.add_argument('--comparison-dir', help='Directory for comparison JSON and review CSVs')
     args = parser.parse_args()
+    args.project_key = args.project_key.upper()
+    args.repo_path = str(Path(args.repo_path).resolve())
+    clone_repo_if_not_exists(args.repo_owner, args.repo_name, args.repo_path)
+    if not args.skip_collection:
+        collect_inputs(args)
+    if args.szz_method in ('pr-szz', 'both') and not args.skip_pr_enrichment:
+        run_stage('SZZAnalysis/pr_data.py', args.repo_owner, args.repo_name, args.db_name)
+    with MongoClient(get_mongo_connection_string('mongodb://localhost:27017/')) as client:
+        if args.szz_method == 'szz':
+            databases = {'szz': args.db_name}
+        else:
+            methods = ('szz', 'pr-szz') if args.szz_method == 'both' else ('pr-szz',)
+            databases = prepare_databases(client, args.db_name, args.repo_owner, args.repo_name,
+                                          args.project_key, methods, args.force)
+        for method, database in databases.items():
+            run_dataset(args, method, database)
+        if args.szz_method == 'both':
+            destination = args.comparison_dir or str(ROOT / 'szz_results' / args.db_name / 'comparison')
+            report = compare_databases(client[databases['szz']], client[databases['pr-szz']],
+                                       args.repo_owner, args.repo_name, args.project_key, destination)
+            logger.info('Comparison saved to %s (%d label disagreements)', destination, report['label_disagreements'])
+    logger.info('Pipeline complete. Output databases: %s', databases)
 
-    repo_owner = args.repo_owner
-    repo_name = args.repo_name
-    project_key = args.project_key
-    repo_path = args.repo_path
-    db_name = args.db_name or (f"{repo_owner}_{repo_name}")
-    logger.info("Using MongoDB database: %s", db_name)
 
-    # --- Pipeline Steps ---
-    
-    # Ensure the repository is cloned before proceeding
-    clone_repo_if_not_exists(repo_owner, repo_name, repo_path)
-    
-    # 1. Collect Jira Issues (single bulk query per project)
-    logger.info("--- Step 1: Collecting Jira Issues (single bulk query) ---")
-
-    jira_env = os.environ.copy()
-    configured_jira = get_jira_base_url()
-    if repo_owner.lower() == 'apache' and configured_jira and 'jenkins' in configured_jira:
-        jira_env['JIRA_BASE_URL'] = 'https://issues.apache.org/jira'
-        logger.info("Overriding JIRA_BASE_URL for apache owner to %s", jira_env['JIRA_BASE_URL'])
-
-    jira_cmd = [
-        sys.executable, "DataCollection/IssueCollection/jira_issue_collector.py",
-        project_key,
-        db_name
-    ]
-    run_command(jira_cmd, env=jira_env)
-
-    # 2. Collect GitHub PRs
-    logger.info("--- Step 2: Collecting GitHub PRs ---")
-    # If no GitHub tokens are present in the environment, skip PR collection
-    # and continue (avoids noisy failures). Tokens may be provided via
-    # GITHUB_TOKENS (comma-separated) or env vars starting with GITHUB_TOKEN.
-    tokens_present = os.getenv('GITHUB_TOKENS') is not None or any(k.startswith('GITHUB_TOKEN') for k in os.environ)
-    if not tokens_present:
-        logger.warning("No GitHub tokens found in environment; skipping PR collection. Set GITHUB_TOKENS or GITHUB_TOKEN env vars to enable PR collection.")
-    else:
-        pr_cmd = [
-            sys.executable, "DataCollection/PRCollection/github_pr_collector.py",
-            repo_owner,
-            repo_name,
-            db_name
-        ]
-        run_command(pr_cmd)
-
-    # 3. Run SZZ Analysis
-    logger.info("--- Step 3: Running SZZ Analysis ---")
-    szz_cmd = [
-        sys.executable, "SZZAnalysis/szz_orchestrator.py",
-        repo_path,
-        project_key,
-        db_name
-    ]
-    run_command(szz_cmd)
-
-    # 4. Map Commits to PRs
-    logger.info("--- Step 4: Mapping Commits to PRs ---")
-    map_cmd = [
-        sys.executable, "Mapping/pr_commit_mapper.py",
-        repo_owner,
-        repo_name,
-        project_key,
-        db_name,
-        "--identify-non-buggy"  # Also identify non-buggy PRs
-    ]
-    run_command(map_cmd)
-
-    # 5. Extract Comprehensive Features
-    logger.info("--- Step 5: Extracting Comprehensive Features ---")
-    feature_cmd = [
-        sys.executable, "FeatureExtraction/comprehensive_feature_extractor.py",
-        "--repo-owner", repo_owner,
-        "--repo-name", repo_name,
-        "--project-key", project_key,
-        "--db-name", db_name,
-        "--workers", "4"  # Parallel workers for speed
-    ]
-    run_command(feature_cmd)
-    
-    # 6. Create ML-Ready Dataset (filter doc-only and trivial PRs)
-    logger.info("--- Step 6: Creating ML-Ready Dataset ---")
-    filter_cmd = [
-        sys.executable, "FeatureExtraction/ml_data_filter.py",
-        "--repo-owner", repo_owner,
-        "--repo-name", repo_name,
-        "--project-key", project_key,
-        "--db-name", db_name,
-        "--create-collection"
-    ]
-    run_command(filter_cmd)
-
-    logger.info("==== Pipeline finished successfully! ====")
-    logger.info("")
-    logger.info(f"Collections created in '{db_name}' database:")
-    logger.info(f"  - PRs_{repo_name}: Raw PR data")
-    logger.info(f"  - Issues_{project_key}: Raw issue data")
-    logger.info(f"  - Buggy_PRs_{repo_name}: Validated buggy PRs")
-    logger.info(f"  - NonBuggy_PRs_{repo_name}: Validated non-buggy PRs")
-    logger.info(f"  - Features_{repo_name}: All 134 features extracted")
-    logger.info(f"  - ML_Features_{repo_name}: Filtered ML-ready features (no docs/trivial PRs)")
-    logger.info("")
-    logger.info("Next steps:")
-    logger.info("  1. Analyze dataset: python FeatureExtraction/ml_data_filter.py --analyze")
-    logger.info("  2. Export to CSV: python FeatureExtraction/ml_data_filter.py --export ml_dataset.csv")
-if __name__ == "__main__":
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     main()

@@ -8,9 +8,13 @@ shortened for readability.
 
 import pymongo
 import logging
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from datetime import datetime, timedelta, timezone
 from config.config_loader import get_mapping, get_mongo_connection_string, get_db_name, format_collection
 from pydriller import Repository
+from SZZAnalysis.results import utc_date
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 logger = logging.getLogger(__name__)
@@ -60,6 +64,14 @@ class PRCommitMapper:
         except Exception:
             self.non_buggy_pr_collection = self.db[f"NonBuggy_PRs_{repo_owner}_{repo_name}"]
         self.repo_path = repo_path
+        if not self.pr_collection.count_documents({}):
+            raise RuntimeError('No collected PRs found; collect PRs before mapping labels')
+        self.project_key = project_key.upper()
+        self.szz_run = self.db['SZZ_Runs'].find_one({'_id': self.project_key})
+        if self.szz_run and self.szz_run.get('status') != 'complete':
+            raise RuntimeError('SZZ analysis is incomplete; refusing to generate non-buggy labels')
+        experiment = self.db['SZZ_Experiment'].find_one({'_id': 'dataset'}) or {}
+        self.as_of = utc_date(experiment.get('as_of')) or datetime.now(timezone.utc)
         self._ensure_indexes()
 
     def _ensure_indexes(self):
@@ -141,7 +153,7 @@ class PRCommitMapper:
 
         # Calculate cutoff date for observation period
         # Use timezone-aware cutoff to avoid comparisons between naive and aware datetimes
-        cutoff_date = datetime.now(timezone.utc) - timedelta(days=365 * observation_period_years)
+        cutoff_date = self.as_of - timedelta(days=365 * observation_period_years)
         logger.info("Starting PR mapping: only_merged=%s observation_years=%d validate_origin=%s", only_merged, observation_period_years, validate_commit_origin)
 
         bug_introducing_commits = self.szz_collection.distinct("bug_introducing_commit")
@@ -162,13 +174,24 @@ class PRCommitMapper:
                     {"merge_commit_sha": commit_sha}
                 ]
             }
+            # Rebased inner SHAs can differ from the VCS SHA. PR-SZZ records
+            # the reconstructed PR explicitly while retaining canonical SHAs.
+            reconstructed = self.szz_collection.distinct('introducing_pr_number', {
+                'bug_introducing_commit': commit_sha, 'szz_method': 'pr-szz'})
+            reconstructed = [number for number in reconstructed if number is not None]
             
             # Add state filter
             if only_merged:
                 query["state"] = "MERGED"
             
             # Find the PR that contains this commit
-            pr = self.pr_collection.find_one(query)
+            if reconstructed:
+                reconstructed_query = {'pr_number': {'$in': reconstructed}}
+                if only_merged:
+                    reconstructed_query['state'] = 'MERGED'
+                pr = self.pr_collection.find_one(reconstructed_query)
+            else:
+                pr = self.pr_collection.find_one(query)
 
             if pr:
                 # Enforce state if requested
@@ -263,6 +286,7 @@ class PRCommitMapper:
             "closedAt": pr_document.get("closedAt"),
             "bug_introducing_commit": commit_sha,
             "is_buggy": True,
+            "szz_method": self.szz_run['method'] if self.szz_run else 'szz',
             "label_confidence": "high",  # Passed all validation criteria
             "validation_criteria": validation_criteria
         }
@@ -288,7 +312,7 @@ class PRCommitMapper:
         :param only_merged: Only consider MERGED PRs (default: True)
         """
         # Calculate cutoff date (make timezone-aware to match parsed PR datetimes)
-        cutoff_date = datetime.now(timezone.utc) - timedelta(days=365 * observation_period_years)
+        cutoff_date = self.as_of - timedelta(days=365 * observation_period_years)
         logger.info("Identifying non-buggy PRs: only_merged=%s observation_years=%d", only_merged, observation_period_years)
         
         # Get IDs of buggy PRs to exclude
@@ -363,6 +387,7 @@ class PRCommitMapper:
             "mergedAt": pr_document.get("mergedAt"),
             "closedAt": pr_document.get("closedAt"),
             "is_buggy": False,
+            "szz_method": self.szz_run['method'] if self.szz_run else 'szz',
             "label_confidence": "high",  # Survived observation period
             "validation_criteria": {
                 "state_merged": pr_document["state"] == "MERGED",
@@ -386,7 +411,7 @@ def main():
     parser.add_argument("project_key", help="Jira project key.")
     parser.add_argument("db_name", help="Name of the MongoDB database.")
     parser.add_argument("--repo-path", help="Path to local git repository (for commit validation)", default=None)
-    parser.add_argument("--observation-years", type=int, default=DEFAULT_OBSERVATION_PERIOD_YEARS,
+    parser.add_argument("--observation-years", type=int, default=int(get_mapping('observation_period_years', DEFAULT_OBSERVATION_PERIOD_YEARS)),
                        help=f"Observation period in years (default: {DEFAULT_OBSERVATION_PERIOD_YEARS})")
     parser.add_argument("--include-closed", action="store_true",
                        help="Include CLOSED PRs (default: only MERGED)")
@@ -405,6 +430,28 @@ def main():
         db_name=args.db_name,
         repo_path=args.repo_path
     )
+    previous = mapper.db['SZZ_Mapping'].find_one({'_id': mapper.project_key})
+    signature = mapper.szz_run.get('signature') if mapper.szz_run else None
+    options = {'observation_years': args.observation_years, 'only_merged': not args.include_closed,
+               'validate_origin': not args.skip_validation and bool(args.repo_path),
+               'require_observation_for_buggy': bool(get_mapping('require_observation_for_buggy_prs', False)),
+               'identify_non_buggy': args.identify_non_buggy}
+    rebuild = args.force or (mapper.szz_run and (
+        not previous or previous.get('signature') != signature or
+        previous.get('options') != options or previous.get('status') != 'complete'))
+    if rebuild:
+        mapper.buggy_pr_collection.delete_many({})
+        mapper.non_buggy_pr_collection.delete_many({})
+        # Resuming feature extraction after relabeling must not reuse old labels
+        # or author-history features computed from the previous label set.
+        mapper.db[f'Features_{args.repo_owner}_{args.repo_name}'].delete_many({})
+        mapper.db[f'ML_Features_{args.repo_owner}_{args.repo_name}'].delete_many({})
+    elif previous:
+        mapper.as_of = utc_date(previous['as_of'])
+    if mapper.szz_run:
+        mapper.db['SZZ_Mapping'].replace_one({'_id': mapper.project_key}, {
+            '_id': mapper.project_key, 'signature': signature, 'options': options,
+            'as_of': mapper.as_of.isoformat(), 'status': 'running'}, upsert=True)
     
     # Check if mapping already exists (resume capability)
     existing_buggy = mapper.buggy_pr_collection.count_documents({})
@@ -413,7 +460,7 @@ def main():
     logger.info("Database has %d buggy PRs and %d non-buggy PRs", existing_buggy, existing_non_buggy)
     
     # Map buggy PRs (skip if already done unless --force)
-    if args.force or existing_buggy == 0:
+    if rebuild or existing_buggy == 0:
         mapper.map_commits_to_prs(
             only_merged=not args.include_closed,
             observation_period_years=args.observation_years,
@@ -424,13 +471,16 @@ def main():
     
     # Identify non-buggy PRs (skip if already done unless --force)
     if args.identify_non_buggy:
-        if args.force or existing_non_buggy == 0:
+        if rebuild or existing_non_buggy == 0:
             mapper.identify_non_buggy_prs(
                 observation_period_years=args.observation_years,
                 only_merged=not args.include_closed
             )
         else:
             logger.info("Skipping non-buggy PR identification (already done). Use --force to re-run.")
+
+    if mapper.szz_run:
+        mapper.db['SZZ_Mapping'].update_one({'_id': mapper.project_key}, {'$set': {'status': 'complete'}})
 
 if __name__ == "__main__":
     main()

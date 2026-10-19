@@ -1,228 +1,166 @@
-"""SZZ orchestrator using PyDriller's native SZZ implementation.
+"""Run either SZZ method and publish the same downstream collection schema."""
 
-This module sets up the environment and runs the enhanced PyDriller-based SZZ
-analyzer. Non-functional edits: shortened header and rely on top-level logging.
-"""
-
-import os
-import sys
-import logging
-import pymongo
+import argparse
+import hashlib
 import json
+from importlib.metadata import version
+import logging
 from pathlib import Path
+import sys
+import time
+from datetime import datetime, timezone
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-# Import enhanced PyDriller SZZ analyzer (keeps name PyDrillerNativeSZZ for compatibility)
-from szz_pydriller_native_enhanced import PyDrillerNativeSZZEnhanced as PyDrillerNativeSZZ
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-# Use config loader (YAML-first policy)
-from config.config_loader import get_mongo_connection_string
+from git import Repo
+from pymongo import MongoClient
+from config.config_loader import get, get_mongo_connection_string, format_collection
+from SZZAnalysis.results import METHODS, normalize_results, utc_date
+from SZZAnalysis.szz_pydriller_native_enhanced import PyDrillerNativeSZZEnhanced
 
-# Keep module logger but do not reconfigure root logging here.
-logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
 logger = logging.getLogger(__name__)
+ACCEPTED_RESOLUTIONS = ['Fixed', 'Done', 'Done-Errata', 'Resolved', 'Closed']
 
-# --- Configuration ---
-MONGODB_CONNECTION_STRING = get_mongo_connection_string("mongodb://localhost:27017/")
-DATABASE_NAME = None
 
 class SZZOrchestrator:
-    """Handles the setup and execution of SZZ analysis using PyDriller."""
-
-    def __init__(self, repo_path: str, project_key: str, db_name: str):
-        """
-        Initializes the SZZ orchestrator.
-        :param repo_path: The local path to the git repository to be analyzed.
-        :param project_key: The Jira project key (e.g., 'KAFKA').
-        :param db_name: The name of the MongoDB database.
-        """
-        self.repo_path = os.path.abspath(repo_path)
+    def __init__(self, repo_path, project_key, db_name, method='szz',
+                 repo_owner=None, repo_name=None, fetch_pr_heads=True, client=None):
+        if method not in METHODS:
+            raise ValueError(f'Unknown SZZ method: {method}')
+        if method == 'pr-szz' and (not repo_owner or not repo_name):
+            raise ValueError('PR-SZZ requires --repo-owner and --repo-name')
+        self.repo_path = str(Path(repo_path).resolve())
         self.project_key = project_key.upper()
-        self.results_dir = os.path.join(os.getcwd(), "szz_results", self.project_key)
-        Path(self.results_dir).mkdir(parents=True, exist_ok=True)
-
-        # MongoDB setup
-        self.client = pymongo.MongoClient(MONGODB_CONNECTION_STRING)
+        self.method = method
+        self.repo_owner, self.repo_name = repo_owner, repo_name
+        self.fetch_pr_heads = fetch_pr_heads
+        self.client = client if client is not None else MongoClient(
+            get_mongo_connection_string('mongodb://localhost:27017/'))
         self.db = self.client[db_name]
-        self.issues_collection = self.db[f"Issues_{self.project_key}"]
-        self.szz_collection = self.db[f"SZZ_{self.project_key}"]
-        self._ensure_indexes()
-        
-        # Initialize PyDriller Native SZZ
-        self.szz_analyzer = PyDrillerNativeSZZ(self.repo_path, self.project_key)
+        self.issues_collection = self.db[format_collection('issues', PROJECT_KEY=self.project_key)]
+        self.szz_collection = self.db[format_collection('szz', PROJECT_KEY=self.project_key)]
+        self.runs = self.db['SZZ_Runs']
+        db_key = hashlib.sha256(db_name.encode()).hexdigest()[:12]
+        self.results_dir = Path('szz_results') / self.project_key / db_key / method
 
-    def _ensure_indexes(self):
-        """Create indexes for the SZZ results collection."""
+    def prepare_issue_data(self):
+        query = {
+            'issue_type': 'Bug', 'status': {'$in': ['Closed', 'Resolved', 'Done']},
+            'resolved': {'$exists': True, '$ne': None},
+            '$or': [{'raw_data.Resolution': {'$in': ACCEPTED_RESOLUTIONS}},
+                    {'raw_data.fields.resolution.name': {'$in': ACCEPTED_RESOLUTIONS}},
+                    {'resolution': {'$in': ACCEPTED_RESOLUTIONS}}],
+        }
+        issues = {}
+        for bug in self.issues_collection.find(query, {'_id': 0}):
+            if not utc_date(bug.get('resolved')):
+                continue
+            bug['resolutiondate'] = bug['resolved']
+            issues[bug['issue_key']] = bug
+        logger.info('Prepared %d resolved bugs from %s', len(issues), self.issues_collection.full_name)
+        return issues
+
+    def _signature(self, issues):
+        repository = Repo(self.repo_path)
+        if repository.git.rev_parse('--is-shallow-repository').strip() == 'true':
+            raise ValueError('SZZ needs full Git history; unshallow the target repository first')
+        payload = {'method': self.method, 'implementation': 1,
+                   'repo_path': self.repo_path, 'head': repository.head.commit.hexsha,
+                   'issues': issues, 'szz_config': get('szz'), 'pr_szz_config': get('pr_szz')}
+        self.signature_metadata = {
+            'implementation': 1, 'szz_config': get('szz'), 'pr_szz_config': get('pr_szz'),
+            'toolchain': {name: version(name) for name in ('pydriller', 'GitPython', 'Pygments', 'lizard')},
+            'git_version': repository.git.version(),
+        }
+        payload.update(self.signature_metadata)
+        if self.repo_owner and self.repo_name:
+            collection = self.db[format_collection('prs', owner=self.repo_owner, repo=self.repo_name)]
+            payload['prs'] = list(collection.find({}, {'_id': 0}).sort('pr_number', 1))
+        digest = hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+        return digest, payload['head']
+
+    def _store_szz_results(self, results):
+        for field in ('bug_introducing_commit', 'bug_fixing_commit', 'issue_key'):
+            self.szz_collection.create_index(field)
+        if results:
+            self.szz_collection.insert_many([dict(result) for result in results])
+
+    def run(self, force=False):
+        issues = self.prepare_issue_data()
+        if not issues:
+            raise RuntimeError('No accepted resolved bugs found. Collect Jira issues before running SZZ.')
+        signature, head = self._signature(issues)
+        run_id = self.project_key
+        previous = self.runs.find_one({'_id': run_id})
+        methods = set(self.szz_collection.distinct('szz_method'))
+        if self.szz_collection.count_documents({'szz_method': {'$exists': False}}):
+            methods.add('szz')  # Untagged legacy documents came from PyDriller.
+        if (previous and previous['method'] != self.method) or (methods - {self.method}):
+            raise RuntimeError('This database belongs to another SZZ method. Use a separate output database.')
+        if previous and previous.get('status') == 'complete' and previous.get('signature') == signature and not force:
+            if self.szz_collection.count_documents({}) != previous.get('result_count'):
+                raise RuntimeError('Stored SZZ results do not match the completed run; use --force to rebuild')
+            logger.info('Reusing completed %s run in %s', self.method, self.db.name)
+            return previous
+        if not force and (previous or self.szz_collection.count_documents({})):
+            raise RuntimeError('Existing or changed SZZ results require --force, or a new database name.')
+        started = time.monotonic()
+        manifest = {'_id': run_id, 'method': self.method, 'signature': signature,
+                    'repository_head': head, 'issue_count': len(issues),
+                    'status': 'running', 'started_at': datetime.now(timezone.utc)}
+        manifest.update(self.signature_metadata)
+        self.runs.replace_one({'_id': run_id}, manifest, upsert=True)
         try:
-            # Try to create indexes, ignore if they already exist with different options
-            self.szz_collection.create_index([("bug_introducing_commit", 1)])
-        except pymongo.errors.OperationFailure as e:
-            if "IndexKeySpecsConflict" in str(e):
-                logger.warning("Index already exists with different options. Continuing...")
+            if self.method == 'szz':
+                analyzer = PyDrillerNativeSZZEnhanced(self.repo_path, self.project_key, persist=False)
             else:
-                raise
-        
-        try:
-            self.szz_collection.create_index([("bug_fixing_commit", 1)])
-        except pymongo.errors.OperationFailure as e:
-            if "IndexKeySpecsConflict" in str(e):
-                logger.warning("Index already exists with different options. Continuing...")
-            else:
-                raise
-                
-        try:
-            self.szz_collection.create_index([("issue_key", 1)])
-        except pymongo.errors.OperationFailure as e:
-            if "IndexKeySpecsConflict" in str(e):
-                logger.warning("Index already exists with different options. Continuing...")
-            else:
-                raise
-                
-        logger.info("Database indexes for SZZ results ensured.")
-
-
-    def prepare_issue_data(self) -> dict:
-        """
-        Prepares the issue data from MongoDB into the format required by PyDriller SZZ.
-        
-        :return: Dictionary mapping issue keys to their metadata
-        """
-        # Select Bugs that are resolved/closed. Historically we required
-        # `fix_versions` which excluded many issues; accept resolved bugs
-        # even if fix_versions is empty to increase coverage.
-        bugs = self.issues_collection.find(
-           {"issue_type": "Bug","status": {"$in": ["Closed", "Resolved", "Done"]},"resolved": {"$exists": True, "$ne": None},"raw_data.Resolution": {"$in": ["Fixed","Done","Done-Errata","Resolved","Closed"]}},
-            {"issue_key": 1,"created": 1,"resolved": 1,"fix_versions": 1,"_id": 0}
-            )
-
-        # PyDriller SZZ expects a dictionary with issue keys as keys
-        issue_dict = {}
-        for bug in bugs:
-            # Accept issues that have a resolved date. If fix_versions is missing
-            # we still include the issue (many Jira exports omit fix versions).
-            resolved = bug.get("resolved")
-            if resolved:
-                issue_dict[bug["issue_key"]] = {
-                    "created": bug.get("created", resolved),
-                    "resolutiondate": resolved
-                }
-        
-        logger.info(f"Prepared {len(issue_dict)} issues for SZZ analysis")
-        return issue_dict
-
-    def run_szz_analysis(self, issues_dict: dict):
-        """
-        Runs the PyDriller Native SZZ analysis.
-        
-        :param issues_dict: Dictionary of issues to analyze
-        """
-        logger.info("Starting PyDriller Native SZZ analysis...")
-        
-        # Run the SZZ analysis
-        results = self.szz_analyzer.run_szz_analysis(issues_dict)
-        
-        if not results:
-            logger.warning("No bug-introducing commits found!")
-            return
-        
-        # Save results to file
-        output_file = os.path.join(self.results_dir, "szz_results.json")
-        with open(output_file, 'w') as f:
-            json.dump(results, f, indent=2, default=str)
-        
-        logger.info(f"SZZ analysis complete. Results saved to {output_file}")
-        
-        # Store results in MongoDB
-        self._store_szz_results(results)
-
-    def _store_szz_results(self, results: list):
-        """Stores the SZZ analysis results in MongoDB."""
-        if not results:
-            logger.warning("No results to store")
-            return
-
-        operations = []
-        for result in results:
-            document = {
-                "bug_introducing_commit": result["bug_introducing_commit"],
-                "bug_fixing_commit": result["bug_fixing_commit"],
-                "issue_key": result.get("issue_key", "UNKNOWN"),
-                "bug_introducing_date": result.get("bug_introducing_date"),
-                "bug_fixing_date": result.get("bug_fixing_date"),
-                "bug_introducing_author": result.get("bug_introducing_author"),
-                "bug_fixing_author": result.get("bug_fixing_author"),
-                "files": result.get("files", []),
-                "found_via": result.get("found_by", "unknown"),
-                "bug_fixing_commit_message": result.get("bug_fixing_commit_message"),
-                "bug_introducing_commit_message": result.get("bug_introducing_commit_message")
-            }
-            operations.append(
-                pymongo.UpdateOne(
-                    {
-                        "bug_introducing_commit": result["bug_introducing_commit"],
-                        "bug_fixing_commit": result["bug_fixing_commit"]
-                    },
-                    {"$set": document},
-                    upsert=True
-                )
-            )
-        
-        if operations:
-            self.szz_collection.bulk_write(operations)
-            logger.info(f"Stored {len(operations)} SZZ results in the database.")
+                from SZZAnalysis.pr_szz import PRSZZ
+                prs = list(self.db[format_collection('prs', owner=self.repo_owner, repo=self.repo_name)].find())
+                analyzer = PRSZZ(self.repo_path, self.project_key, prs, self.repo_owner,
+                                 self.repo_name, fetch_pr_heads=self.fetch_pr_heads)
+            results = normalize_results(analyzer.run_szz_analysis(issues), self.method)
+            self.szz_collection.delete_many({})
+            self._store_szz_results(results)
+            diagnostic = self.db[format_collection('szz_enhanced', PROJECT_KEY=self.project_key)]
+            diagnostic.delete_many({})
+            if results:
+                diagnostic.insert_many([dict(row) for row in results])
+            manifest.update(status='complete', result_count=len(results),
+                            elapsed_seconds=round(time.monotonic() - started, 3),
+                            diagnostics=analyzer.diagnostics,
+                            fixing_links=getattr(analyzer, 'fixing_links', {}))
+            self.results_dir.mkdir(parents=True, exist_ok=True)
+            (self.results_dir / 'szz_results.json').write_text(
+                json.dumps(results, indent=2, default=str), encoding='utf-8')
+            (self.results_dir / 'run.json').write_text(
+                json.dumps(manifest, indent=2, default=str), encoding='utf-8')
+            self.runs.replace_one({'_id': run_id}, manifest)
+            logger.info('%s completed: %d results in %s', self.method, len(results), self.db.name)
+            return manifest
+        except Exception as error:
+            failure = {'status': 'failed', 'error': str(error)}
+            if 'analyzer' in locals():
+                failure['diagnostics'] = getattr(analyzer, 'diagnostics', {})
+                failure['fixing_links'] = getattr(analyzer, 'fixing_links', {})
+            self.runs.update_one({'_id': run_id}, {'$set': failure})
+            raise
 
 
 def main():
-    import argparse
-
-    parser = argparse.ArgumentParser(description="PyDriller Native SZZ Orchestrator")
-    parser.add_argument("repo_path", help="Local path to the git repository.")
-    parser.add_argument("project_key", help="Jira project key (e.g., KAFKA).")
-    parser.add_argument("db_name", help="Name of the MongoDB database.")
-    parser.add_argument("--force", action='store_true', help="Force re-analysis even if results exist")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('repo_path')
+    parser.add_argument('project_key')
+    parser.add_argument('db_name')
+    parser.add_argument('--method', choices=METHODS, default='szz')
+    parser.add_argument('--repo-owner')
+    parser.add_argument('--repo-name')
+    parser.add_argument('--no-fetch-pr-heads', action='store_true')
+    parser.add_argument('--force', action='store_true')
     args = parser.parse_args()
+    SZZOrchestrator(args.repo_path, args.project_key, args.db_name, args.method,
+                    args.repo_owner, args.repo_name, not args.no_fetch_pr_heads).run(args.force)
 
-    orchestrator = SZZOrchestrator(
-        repo_path=args.repo_path, 
-        project_key=args.project_key,
-        db_name=args.db_name
-    )
-    
-    # Check if we already have SZZ results (skip logic)
-    if not args.force:
-        # Check database first
-        db_count = orchestrator.szz_collection.count_documents({})
-        if db_count > 0:
-            logger.info(f"Database already has {db_count} SZZ results. Skipping analysis.")
-            logger.info("To force re-analysis, use --force flag.")
-            return
-        
-        # Check if JSON results file exists and load it
-        results_file = os.path.join(orchestrator.results_dir, "szz_results.json")
-        if os.path.exists(results_file):
-            logger.info(f"Found existing SZZ results file: {results_file}")
-            try:
-                with open(results_file, 'r') as f:
-                    existing_results = json.load(f)
-                if existing_results:
-                    logger.info(f"Loading {len(existing_results)} results from existing file into database...")
-                    orchestrator._store_szz_results(existing_results)
-                    logger.info("SZZ results loaded from existing file. Skipping re-analysis.")
-                    return
-            except Exception as e:
-                logger.warning(f"Could not load existing results file: {e}. Proceeding with analysis...")
-    
-    # Step 1: Prepare issue data from MongoDB
-    issues_dict = orchestrator.prepare_issue_data()
-    
-    if not issues_dict:
-        logger.error("No issues found in database. Please run issue collection first.")
-        return
-    
-    # Step 2: Run PyDriller Native SZZ analysis
-    orchestrator.run_szz_analysis(issues_dict)
 
-    logger.info("SZZ orchestration finished.")
-
-if __name__ == "__main__":
+if __name__ == '__main__':
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
     main()

@@ -40,6 +40,13 @@ szz:
   # - Use named groups (`issue` or `number`) if you expect the loader to prefer them.
   # - Be conservative: broad numeric patterns increase false positives.
 
+pr_szz:
+  # Engineering defaults, not numerical thresholds specified by the paper.
+  max_changed_files: 50
+  max_changed_lines: 1000
+  # Paper Table V distinguishes all suspects from the selected variant.
+  selection: "all"  # selected or all
+
 feature_extractor:
   # Separate linked-issue regex configuration used by the feature extractor
   # (kept separate from the SZZ section deliberately).
