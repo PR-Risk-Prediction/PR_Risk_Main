@@ -679,6 +679,7 @@ def main(args, seed=None, dataset=None):
         dropout=args.dropout,
         conv_type=args.conv_type,
         sage_aggr=args.sage_aggr,
+        readout=args.readout,
     ).to(device)
 
     
@@ -1086,6 +1087,18 @@ if __name__ == '__main__':
         default=cfg.SAGE_AGGR,
         choices=['mean', 'max', 'lstm'],
         help='Aggregator for SAGEConv (used when conv_type=sage)',
+    )
+    parser.add_argument(
+        '--readout',
+        type=str,
+        default=cfg.READOUT,
+        choices=['pr_only', 'per_type'],
+        help=(
+            'How the graph is reduced to one vector. pr_only reads the main PR '
+            'node alone, which is the inherited behaviour. per_type pools every '
+            'node type separately and is required for method/ast nodes to '
+            'contribute at all.'
+        ),
     )
 
     # Training hyperparameters

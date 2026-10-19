@@ -3,7 +3,7 @@
 > A walkthrough of the heterogeneous GNN that predicts whether a pull request is
 > bug-inducing. Written from the source on branch `risk_score_final`.
 >
-> Companion: [EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md) — how to add code-level
+> Companion: [EXTENDING_THE_GNN.md](../design/EXTENDING_THE_GNN.md) — how to add code-level
 > (AST) features and move to fine-grained risk types.
 
 ---
@@ -57,7 +57,7 @@ feature row.
 Information flows **bottom-up**: from code and developers, up through commits, into the PR node.
 The PR node's final embedding is what the classifier reads. The graph version string in the code
 literally says so — `'5.0-bidirectional-bottom-up-expanded-related-prs'`
-([build_hetero_graph_bottom_up.py:956](../HeterogeneousGraphBuilding/graph_building/build_hetero_graph_bottom_up.py#L956)).
+([build_hetero_graph_bottom_up.py:956](../../HeterogeneousGraphBuilding/graph_building/build_hetero_graph_bottom_up.py#L956)).
 
 Output: a probability that the PR is bug-inducing, later turned into one of four named risk bands.
 
@@ -85,7 +85,7 @@ Two things to take away:
 
 If you extend the GNN, start from `risk_score_final`. But read `pr_file_link_07_03` first — it is
 a worked example of adding a new node type and new edge types to this architecture, which is
-exactly the operation you will need ([see the extension doc](EXTENDING_THE_GNN.md)).
+exactly the operation you will need ([see the extension doc](../design/EXTENDING_THE_GNN.md)).
 
 ---
 
@@ -125,7 +125,7 @@ Each PR becomes an independent `HeteroData` object. **Four node types:**
 | `author` | Each distinct commit author | usually 1–3 |
 
 **Ten edge types** — five real relations, each with a reverse copy so messages can travel both
-ways ([model_definition.py:59-70](../HeterogeneousGraphBuilding/graph_training/model_definition.py#L59-L70)):
+ways ([model_definition.py:59-70](../../HeterogeneousGraphBuilding/graph_training/model_definition.py#L59-L70)):
 
 | Forward | Reverse | Meaning |
 |---|---|---|
@@ -144,7 +144,7 @@ back down and mix.
 ### The two "interesting" edges
 
 **`file → relates_to → file`** is built by `FileToFileEdgeBuilder`
-([edge_builders.py:207](../HeterogeneousGraphBuilding/graph_building/edge_builders.py#L207)) in one
+([edge_builders.py:207](../../HeterogeneousGraphBuilding/graph_building/edge_builders.py#L207)) in one
 of two ways:
 
 - **Directory proxy (default)** — files in the same directory get connected. Cheap, no code needed.
@@ -185,7 +185,7 @@ This is where the "semantics" live. With `--use-embeddings`, every text-bearing 
 ### The PR node uses only 13 of the 134 features
 
 Worth stating plainly, because it surprises people
-([node_encoders_with_embedding.py:190-206](../HeterogeneousGraphBuilding/graph_building/node_encoders_with_embedding.py#L190-L206)):
+([node_encoders_with_embedding.py:190-206](../../HeterogeneousGraphBuilding/graph_building/node_encoders_with_embedding.py#L190-L206)):
 
 ```
 total_churn, num_commits,
@@ -202,7 +202,7 @@ graph. The linked-issue and temporal groups are simply unused.
 
 ### The author node is deliberately leakage-free
 
-([node_encoders.py:364-395](../HeterogeneousGraphBuilding/graph_building/node_encoders.py#L364-L395))
+([node_encoders.py:364-395](../../HeterogeneousGraphBuilding/graph_building/node_encoders.py#L364-L395))
 
 Kept: `author_prior_prs_in_project`, `author_prior_buggy_prs`, `author_prior_non_buggy_prs`,
 `author_prior_bug_rate`, `author_prior_avg_pr_size`, `author_is_core_contributor`,
@@ -239,14 +239,14 @@ file node feature = [10 numbers | 768 embedding]  = 778 dims
 ```
 
 The 10 numbers on a file node
-([node_encoders_with_embedding.py:460-490](../HeterogeneousGraphBuilding/graph_building/node_encoders_with_embedding.py#L460-L490)):
+([node_encoders_with_embedding.py:460-490](../../HeterogeneousGraphBuilding/graph_building/node_encoders_with_embedding.py#L460-L490)):
 `log1p(additions)/10`, `log1p(deletions)/10`, `is_test`, `is_config`, `is_source`, and a four-way
 one-hot of `added / modified / deleted / renamed`, plus a normalised file-extension index.
 
 ### Four limitations you should know before building on it
 
 **1. It is truncated at 128 tokens.** `get_code_embedding(code_text, max_length=128)`
-([:144](../HeterogeneousGraphBuilding/graph_building/node_encoders_with_embedding.py#L144)) — and
+([:144](../../HeterogeneousGraphBuilding/graph_building/node_encoders_with_embedding.py#L144)) — and
 `embed_with_codebert` truncates, it does not chunk. A CodeBERT token is roughly a sub-word, so 128
 tokens is on the order of **10–20 lines of Java**. For anything but a tiny patch, the model sees
 the *beginning* of the diff and nothing else. CodeBERT itself supports 512; the 128 is a local
@@ -275,14 +275,14 @@ The GNN gets its patches independently, per file, via `prepare_prs_with_files.py
 
 Also note the graph keeps the raw patch text alongside the features —
 `graph['file']['patch'] = file_patches`
-([build_hetero_graph_bottom_up.py:972](../HeterogeneousGraphBuilding/graph_building/build_hetero_graph_bottom_up.py#L972)).
+([build_hetero_graph_bottom_up.py:972](../../HeterogeneousGraphBuilding/graph_building/build_hetero_graph_bottom_up.py#L972)).
 Useful: if you add AST features later, the patch is already sitting in every stored graph.
 
 ---
 
 ## 7. The model
 
-`HeteroGNN` ([model_definition.py](../HeterogeneousGraphBuilding/graph_training/model_definition.py)) —
+`HeteroGNN` ([model_definition.py](../../HeterogeneousGraphBuilding/graph_training/model_definition.py)) —
 only 152 lines, and simpler than it looks.
 
 **Step 1 — bring every node type to the same width.** Node types have different dims (781, 778,
@@ -315,7 +315,7 @@ after them are `Linear` layers too, but neither moves information along an edge.
 **one `SAGEConv` per edge type** — ten in the current model — so a single layer is already ten small
 networks in parallel, summed at each destination. Adding a node type widens a layer; it does not
 deepen the model. Longer walkthrough in
-[EXTENDING_THE_GNN.md §5.4](EXTENDING_THE_GNN.md#55-the-readout-and-why-depth-is-no-longer-the-question).
+[EXTENDING_THE_GNN.md §5.4](../design/EXTENDING_THE_GNN.md#55-the-readout-and-why-depth-is-no-longer-the-question).
 
 Two layers therefore means a PR node's final embedding is influenced by everything **two hops** away:
 its commits and authors (1 hop), and the files those commits touched (2 hops). File→file and PR→PR
@@ -323,7 +323,7 @@ edges extend that reach slightly.
 
 **Step 3 — readout.** This is the neat bit. Because related past PRs are also `pr` nodes, the model
 must not average them into the answer. It selects only the main PR using the `is_main` mask
-([:138-145](../HeterogeneousGraphBuilding/graph_training/model_definition.py#L138-L145)):
+([:138-145](../../HeterogeneousGraphBuilding/graph_training/model_definition.py#L138-L145)):
 
 ```python
 main_pr_x = pr_x[is_main]                                   # only the PR under test
@@ -370,7 +370,7 @@ Camel, test on Hibernate and WildFly. That is the honest test of whether the mod
 project it has never seen.
 
 **Metrics**: accuracy, precision, recall, F1, AUC
-([model_train.py:153-159](../HeterogeneousGraphBuilding/graph_training/model_train.py#L153-L159)).
+([model_train.py:153-159](../../HeterogeneousGraphBuilding/graph_training/model_train.py#L153-L159)).
 
 **Threshold selection** — instead of a blind 0.5 cut, `--target_precision` picks the threshold on
 *validation* data that hits a required precision while maximising recall, and `--decision_threshold`
@@ -438,4 +438,4 @@ classifier into something a reviewer can act on.
   vs maintainability anywhere in this repo.
 
 That final pair — no syntax, and no risk type — is precisely the gap our project needs to close.
-How to do that is [EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md).
+How to do that is [EXTENDING_THE_GNN.md](../design/EXTENDING_THE_GNN.md).

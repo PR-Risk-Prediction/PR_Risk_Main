@@ -91,4 +91,4 @@ records our reading rather than their intent. Where it makes a claim about their
 cited to a file and line so it can be checked.
 
 One such claim has already turned out to be wrong and is corrected in place, in
-`docs/MULTI_LABEL_PIPELINE.md` §11.
+`docs/inherited/MULTI_LABEL_PIPELINE.md` §11.

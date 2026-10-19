@@ -33,7 +33,7 @@ PR → Buggy_PRs.bug_introducing_commit → SZZ.issue_key → Issues (full detai
 then attaches a Jira URL, pulls `Comment` / `Comment.N` out of `raw_data`, and writes the result into
 a new collection, the `ML_Label_Input_*` that the sub-pipeline reads.
 
-**Why the caution still applies.** Our own `docs/MULTI_LABEL_PIPELINE.md` previously stated that
+**Why the caution still applies.** Our own `docs/inherited/MULTI_LABEL_PIPELINE.md` previously stated that
 nothing in the repository produced this field and called reconstructing it the single largest piece
 of missing work. That was wrong: the analysis grepped the working tree and not the history. The doc
 is corrected, but the episode is the reason this directory exists rather than the file being dropped

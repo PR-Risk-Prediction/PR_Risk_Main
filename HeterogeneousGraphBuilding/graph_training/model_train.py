@@ -8,7 +8,6 @@ import logging
 from typing import Any, Dict, Tuple
 
 import numpy as np
-from numpy import trapezoid
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import (
@@ -19,7 +18,7 @@ from sklearn.metrics import (
     roc_auc_score,
     confusion_matrix,
     classification_report,
-    precision_recall_curve,
+    average_precision_score,
 )
 from torch_geometric.loader import DataLoader
 from tqdm import tqdm
@@ -143,10 +142,13 @@ def evaluate(
 
     pr_auc = 0.0
     if len(unique_labels) > 1:
-        precision_vals, recall_vals, _ = precision_recall_curve(
-            all_labels, all_probs, pos_label=1
-        )
-        pr_auc = trapezoid(recall_vals,precision_vals)
+        # Was trapezoid(recall_vals, precision_vals), which integrates the wrong
+        # variable. Swapping the arguments does not fix it either, because
+        # precision_recall_curve returns recall in decreasing order, so the
+        # trapezoid comes out negative. average_precision_score is the correct
+        # quantity and is what train_gnn.py already uses for the test set.
+        # KNOWN_ISSUES.md issue 28.
+        pr_auc = average_precision_score(all_labels, all_probs)
 
     metrics = {
         "loss": total_loss / len(loader),

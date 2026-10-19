@@ -63,6 +63,9 @@ NUM_LAYERS = 2
 DROPOUT = 0.3
 CONV_TYPE = "sage"
 SAGE_AGGR = "mean"
+# Must match the readout the checkpoint was trained with, or the classifier
+# input width will not match and load_state_dict will fail.
+READOUT = "pr_only"
 
 BATCH_SIZE = 16
 NUM_WORKERS = 0
@@ -382,6 +385,7 @@ def build_config() -> SimpleNamespace:
         dropout=DROPOUT,
         conv_type=CONV_TYPE,
         sage_aggr=SAGE_AGGR,
+        readout=READOUT,
         batch_size=BATCH_SIZE,
         num_workers=NUM_WORKERS,
         prefetch_factor=PREFETCH_FACTOR,
@@ -427,6 +431,7 @@ def main() -> None:
         dropout=args.dropout,
         conv_type=args.conv_type,
         sage_aggr=args.sage_aggr,
+        readout=args.readout,
     ).to(device)
 
     checkpoint = load_checkpoint(args.checkpoint, device)
