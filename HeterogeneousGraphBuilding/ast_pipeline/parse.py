@@ -8,7 +8,7 @@ explanation needs an end line. And it returns a partial tree on unparseable
 input, where javalang raises and loses the whole file, which matters because we
 parse arbitrary historical revisions including code that never compiled.
 
-See docs/impl/AST_DATA_AVAILABILITY.md section 8.
+See docs/impl/AST/AST_DATA_AVAILABILITY.md section 8.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ except ImportError as exc:  # pragma: no cover - dependency guard
 
 # A file whose ERROR nodes cover more than this fraction of its bytes is treated
 # as unparsed. Provisional: the distribution has not been measured yet, and
-# docs/impl/NODE_FEATURE_DESIGN.md section 2.3 lists choosing it as open work.
+# docs/impl/Graph/NODE_FEATURE_DESIGN.md section 2.3 lists choosing it as open work.
 DEFAULT_ERROR_BUDGET = 0.20
 
 # Kinds that introduce a method-like scope. Records add compact constructors,

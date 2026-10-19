@@ -15,7 +15,7 @@ The node kind vocabulary is committed as `java_kinds.json`, so feature ids do
 not depend on the installed grammar. Tests are in `tests/`.
 
 Design and rationale:
-    docs/EXTENDING_THE_GNN.md section 5
+    docs/design/EXTENDING_THE_GNN.md section 5
     docs/impl/AST/AST_DATA_AVAILABILITY.md
     docs/impl/Graph/NODE_FEATURE_DESIGN.md
 """

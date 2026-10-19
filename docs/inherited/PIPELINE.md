@@ -1,6 +1,6 @@
 # PRism Data-Collection Pipeline — Architecture & Walkthrough
 
-> Written from source, not from [README.md](../README.md). The README is out of date on
+> Written from source, not from [README.md](../../README.md). The README is out of date on
 > several points (notably the feature schema); where the two disagree, this document
 > describes the **code** and records the disagreement in
 > [§15 Discrepancies](#15-discrepancies--known-gaps).
@@ -160,9 +160,9 @@ traceback alone.
 
 | Symptom | Cause |
 |---|---|
-| `ModuleNotFoundError: No module named 'yaml'` even after `pip install -r requirements.txt` succeeds | `PyYAML` was missing from [requirements.txt](../requirements.txt) although [config/config_loader.py](../config/config_loader.py) imports `yaml`. pip correctly reports "already satisfied" for everything listed and still leaves `yaml` absent |
+| `ModuleNotFoundError: No module named 'yaml'` even after `pip install -r requirements.txt` succeeds | `PyYAML` was missing from [requirements.txt](../../requirements.txt) although [config/config_loader.py](../../config/config_loader.py) imports `yaml`. pip correctly reports "already satisfied" for everything listed and still leaves `yaml` absent |
 | A child step fails on `import requests` while the parent runs fine | `run_pipeline.py` spawned children as bare `"python"`. On Windows that resolves to the **base** interpreter, not the active venv, regardless of `PATH` order and regardless of `env=`. `shutil.which('python')` finds the venv copy, but `CreateProcess` does not use it |
-| Jira returns `410 Gone` / `400 Bad Request` for an Apache project | `jira.base_url` in [config/pipeline_config.yml](../config/pipeline_config.yml) pointed at a different tenant. The auto-override at `run_pipeline.py:69` only fires when the configured URL contains `"jenkins"`, and `allow_env_overrides: false` disables the `JIRA_BASE_URL` env var — so the YAML is the only effective control |
+| Jira returns `410 Gone` / `400 Bad Request` for an Apache project | `jira.base_url` in [config/pipeline_config.yml](../../config/pipeline_config.yml) pointed at a different tenant. The auto-override at `run_pipeline.py:69` only fires when the configured URL contains `"jenkins"`, and `allow_env_overrides: false` disables the `JIRA_BASE_URL` env var — so the YAML is the only effective control |
 | Jira `401` on `issues.apache.org` with valid credentials | An Atlassian **Cloud** API token is not valid on self-hosted **Jira Server**. Apache Jira permits anonymous reads (~19.6 k KAFKA issues visible unauthenticated) |
 | Feature extraction warns "No GitHub token found — using public API (60 req/hour)" | `load_github_tokens()` read a hard-coded absolute path from the original author's Linux machine, and its fallback matched only the exact name `GITHUB_TOKEN` — never `GITHUB_TOKEN_1..3` |
 
@@ -178,7 +178,7 @@ traceback alone.
 
 ## 4. Orchestration contract
 
-[run_pipeline.py](../run_pipeline.py) is a thin sequential driver — no state, no resume logic of
+[run_pipeline.py](../../run_pipeline.py) is a thin sequential driver — no state, no resume logic of
 its own.
 
 | Positional arg | Meaning | Example |
@@ -191,20 +191,20 @@ its own.
 
 Behaviour worth knowing:
 
-- **`load_dotenv()` at import** ([:19](../run_pipeline.py#L19)) loads `.env` into the parent
+- **`load_dotenv()` at import** ([:19](../../run_pipeline.py#L19)) loads `.env` into the parent
   process, so every child inherits the credentials.
-- **`clone_repo_if_not_exists()`** ([:30](../run_pipeline.py#L30)) shallow-checks
+- **`clone_repo_if_not_exists()`** ([:30](../../run_pipeline.py#L30)) shallow-checks
   `os.path.isdir(repo_path)` and runs `git clone https://github.com/{owner}/{repo}.git` if absent.
   It only tests *directory existence* — an empty or partially-cloned directory is accepted as valid.
-- **`run_command()`** ([:21](../run_pipeline.py#L21)) uses `subprocess.run(..., check=True)`, so
+- **`run_command()`** ([:21](../../run_pipeline.py#L21)) uses `subprocess.run(..., check=True)`, so
   **any non-zero exit aborts the entire pipeline**. There is no per-step retry, no
   continue-on-error, and no checkpoint file; recovery means re-running the whole command and
   relying on each step's own skip-if-populated guard.
-- **Step 2 is conditionally skipped** ([:85-87](../run_pipeline.py#L85-L87)): if no
+- **Step 2 is conditionally skipped** ([:85-87](../../run_pipeline.py#L85-L87)): if no
   `GITHUB_TOKEN*` env var exists, PR collection is skipped with a warning rather than failing.
   Because later steps depend on `PRs_*`, this converts a missing-credentials error into a
   confusing empty-dataset outcome much further downstream.
-- **Only step 1 receives a custom `env`** ([:78](../run_pipeline.py#L78)); the other five inherit
+- **Only step 1 receives a custom `env`** ([:78](../../run_pipeline.py#L78)); the other five inherit
   the parent environment unchanged.
 
 The six steps, in order:
@@ -225,30 +225,30 @@ commit-origin validation — see [§8](#8-step-4--pr-commit-mapping).
 
 ## 5. Step 1 — Jira issue collection
 
-**Script** [DataCollection/IssueCollection/jira_issue_collector.py](../DataCollection/IssueCollection/jira_issue_collector.py)
+**Script** [DataCollection/IssueCollection/jira_issue_collector.py](../../DataCollection/IssueCollection/jira_issue_collector.py)
 · **Writes** `Issues_{PROJECT_KEY}` · **Reads** nothing
 
 Two acquisition mechanisms, tried in order by `collect_issues()`
-([:568](../DataCollection/IssueCollection/jira_issue_collector.py#L568)):
+([:568](../../DataCollection/IssueCollection/jira_issue_collector.py#L568)):
 
 1. **REST v3 JQL search** — `download_issues_rest()`
-   ([:410](../DataCollection/IssueCollection/jira_issue_collector.py#L410)) POSTs to
+   ([:410](../../DataCollection/IssueCollection/jira_issue_collector.py#L410)) POSTs to
    `{base_url}/rest/api/3/search/jql`, attempting two payload shapes (`{"query": …}` then
    `{"jql": …}`) because tenants disagree, paginating on `startAt`/`maxResults` (≤1000), with a
    final `GET {base_url}/rest/api/3/search` fallback.
 2. **CSV bulk export** — `download_issues_bulk()`
-   ([:206](../DataCollection/IssueCollection/jira_issue_collector.py#L206)) hits
+   ([:206](../../DataCollection/IssueCollection/jira_issue_collector.py#L206)) hits
    `/sr/jira.issueviews:searchrequest-csv-all-fields/temp/SearchRequest.csv`, retrying each page
    3× with `(retry+1)*30`s backoff, then `combine_csv_files()`
-   ([:286](../DataCollection/IssueCollection/jira_issue_collector.py#L286)) de-duplicates on
+   ([:286](../../DataCollection/IssueCollection/jira_issue_collector.py#L286)) de-duplicates on
    `Issue key` and `csv_to_mongodb()`
-   ([:342](../DataCollection/IssueCollection/jira_issue_collector.py#L342)) inserts.
+   ([:342](../../DataCollection/IssueCollection/jira_issue_collector.py#L342)) inserts.
 
 The REST path targets **Jira Cloud's** API shape; self-hosted Jira Server (Apache) serves HTML
 there, so for Apache projects the run in practice falls through to the CSV exporter — which
 works, and works anonymously.
 
-**Auth** — `authenticate()` ([:123](../DataCollection/IssueCollection/jira_issue_collector.py#L123))
+**Auth** — `authenticate()` ([:123](../../DataCollection/IssueCollection/jira_issue_collector.py#L123))
 sets optional HTTP Basic auth on a `requests.Session` and probes
 `/secure/Dashboard.jspa`. Credentials come from `--username`/`--password` or, failing that,
 `JIRA_USERNAME`/`JIRA_TOKEN`; with neither, it prompts on stdin, which **blocks** an unattended run.
@@ -271,8 +271,8 @@ top-level schema.
 
 | Path | `source` | `raw_data` contents | Example keys |
 |---|---|---|---|
-| CSV bulk export | `jira_bulk` | The flat CSV row ([:382](../DataCollection/IssueCollection/jira_issue_collector.py#L382)) | `Summary`, `Issue key`, `Issue Type`, **`Resolution`**, `Comment`, `Comment.1`, `Attachment`, `Child-Issue` |
-| REST v3 | `jira_rest` | The raw Jira issue JSON ([:517](../DataCollection/IssueCollection/jira_issue_collector.py#L517)) | `id`, `key`, `self`, `fields` — **no `Resolution`, no `Comment`, no `Attachment`** |
+| CSV bulk export | `jira_bulk` | The flat CSV row ([:382](../../DataCollection/IssueCollection/jira_issue_collector.py#L382)) | `Summary`, `Issue key`, `Issue Type`, **`Resolution`**, `Comment`, `Comment.1`, `Attachment`, `Child-Issue` |
+| REST v3 | `jira_rest` | The raw Jira issue JSON ([:517](../../DataCollection/IssueCollection/jira_issue_collector.py#L517)) | `id`, `key`, `self`, `fields` — **no `Resolution`, no `Comment`, no `Attachment`** |
 
 Downstream code reads **CSV column names** out of `raw_data`:
 
@@ -298,14 +298,14 @@ db.Issues_KAFKA.aggregate([{$group: {_id: "$source", n: {$sum: 1}}}])
 
 ## 6. Step 2 — GitHub PR collection
 
-**Script** [DataCollection/PRCollection/github_pr_collector.py](../DataCollection/PRCollection/github_pr_collector.py)
+**Script** [DataCollection/PRCollection/github_pr_collector.py](../../DataCollection/PRCollection/github_pr_collector.py)
 · **Writes** `PRs_{owner}_{repo}` · **Reads** its own collection (for incremental mode)
 
 **GitHub GraphQL v4 exclusively** — no REST calls in this step. Tokens come from `GITHUB_TOKENS`
 (comma-separated) or any `GITHUB_TOKEN*` env var, via `get_github_tokens()`
-([:30](../DataCollection/PRCollection/github_pr_collector.py#L30)), and are cycled with
+([:30](../../DataCollection/PRCollection/github_pr_collector.py#L30)), and are cycled with
 `itertools.cycle`. `_graphql_query()`
-([:92](../DataCollection/PRCollection/github_pr_collector.py#L92)) handles failure as follows:
+([:92](../../DataCollection/PRCollection/github_pr_collector.py#L92)) handles failure as follows:
 
 | Condition | Response |
 |---|---|
@@ -317,13 +317,13 @@ Rotating on `RATE_LIMITED` without sleeping assumes at least one token in the po
 headroom; with a single token it becomes a tight retry loop against an exhausted budget.
 
 **Three fetch modes**, chosen by `get_all_prs()`
-([:188](../DataCollection/PRCollection/github_pr_collector.py#L188)):
+([:188](../../DataCollection/PRCollection/github_pr_collector.py#L188)):
 
 - `--force`, or an empty local collection → `_fetch_prs_from_scratch()`
-  ([:309](../DataCollection/PRCollection/github_pr_collector.py#L309)): full walk ascending by
+  ([:309](../../DataCollection/PRCollection/github_pr_collector.py#L309)): full walk ascending by
   `CREATED_AT`, 100/page, bulk upsert per page.
 - default (incremental) → `_fetch_prs_incremental()`
-  ([:385](../DataCollection/PRCollection/github_pr_collector.py#L385)): walk **descending**,
+  ([:385](../../DataCollection/PRCollection/github_pr_collector.py#L385)): walk **descending**,
   keep PRs numbered above the local maximum, and stop at the first page containing a PR at or
   below it. This assumes PR numbers increase monotonically with creation date.
 - `--no-incremental` with data already present → returns without fetching. There is no CLI route
@@ -332,7 +332,7 @@ headroom; with a single token it becomes a tight retry loop against an exhausted
 **Document shape.** `pr_number` (unique index), `url`, `title`, `author`, `state`
 (`OPEN`/`CLOSED`/`MERGED`), `createdAt`, `updatedAt`, `closedAt`, `mergedAt`,
 `merge_commit_sha`, `body`, `commits[]` of `{sha, author_name, author_email, date}`,
-`collected_at` ([`_store_prs`](../DataCollection/PRCollection/github_pr_collector.py#L478)).
+`collected_at` ([`_store_prs`](../../DataCollection/PRCollection/github_pr_collector.py#L478)).
 
 Two consequences for later steps:
 
@@ -346,8 +346,8 @@ Two consequences for later steps:
 
 ## 7. Step 3 — SZZ analysis
 
-**Scripts** [SZZAnalysis/szz_orchestrator.py](../SZZAnalysis/szz_orchestrator.py) +
-[SZZAnalysis/szz_pydriller_native_enhanced.py](../SZZAnalysis/szz_pydriller_native_enhanced.py)
+**Scripts** [SZZAnalysis/szz_orchestrator.py](../../SZZAnalysis/szz_orchestrator.py) +
+[SZZAnalysis/szz_pydriller_native_enhanced.py](../../SZZAnalysis/szz_pydriller_native_enhanced.py)
 · **Reads** `Issues_{KEY}` + the local clone · **Writes** `SZZ_{KEY}`, `SZZ_{KEY}_enhanced`
 
 Entirely offline: no network. The `_enhanced` module's docstring describes itself as a copy of a
@@ -356,7 +356,7 @@ aliases it to `PyDrillerNativeSZZ` for compatibility.
 
 ### 7.1 Bug corpus selection
 
-`prepare_issue_data()` ([:84](../SZZAnalysis/szz_orchestrator.py#L84)) queries:
+`prepare_issue_data()` ([:84](../../SZZAnalysis/szz_orchestrator.py#L84)) queries:
 
 ```python
 {"issue_type": "Bug",
@@ -380,7 +380,7 @@ matches zero documents and the entire labelling chain silently produces nothing.
 ### 7.2 Bug-fixing commit identification
 
 `find_bug_fixing_commits()`
-([:113](../SZZAnalysis/szz_pydriller_native_enhanced.py#L113)) traverses **every commit** in the
+([:113](../../SZZAnalysis/szz_pydriller_native_enhanced.py#L113)) traverses **every commit** in the
 clone via PyDriller's `Repository(...).traverse_commits()` and regex-scans each **commit message**:
 
 - Primary pattern `\b{PROJECT_KEY}-(\d+)\b`, case-insensitive (config: `szz.issue_key_regex`).
@@ -392,7 +392,7 @@ clone via PyDriller's `Repository(...).traverse_commits()` and regex-scans each 
 
 ### 7.3 Bug-introducing commit discovery
 
-`run_szz_analysis()` ([:216](../SZZAnalysis/szz_pydriller_native_enhanced.py#L216)) delegates to
+`run_szz_analysis()` ([:216](../../SZZAnalysis/szz_pydriller_native_enhanced.py#L216)) delegates to
 PyDriller's `Git.get_commits_last_modified_lines(fix_commit)`. For each file the fix modified,
 PyDriller:
 
@@ -429,8 +429,8 @@ in the dataset and should be stated as a threat to validity in any write-up.
 
 | Target | Written by | Write mode |
 |---|---|---|
-| `SZZ_{KEY}` | `_store_szz_results()` ([:138](../SZZAnalysis/szz_orchestrator.py#L138)) | Upsert on `(bug_introducing_commit, bug_fixing_commit)` |
-| `SZZ_{KEY}_enhanced` | inside `run_szz_analysis()` ([:313](../SZZAnalysis/szz_pydriller_native_enhanced.py#L313)) | Plain `insert_many` — **duplicates on re-run** |
+| `SZZ_{KEY}` | `_store_szz_results()` ([:138](../../SZZAnalysis/szz_orchestrator.py#L138)) | Upsert on `(bug_introducing_commit, bug_fixing_commit)` |
+| `SZZ_{KEY}_enhanced` | inside `run_szz_analysis()` ([:313](../../SZZAnalysis/szz_pydriller_native_enhanced.py#L313)) | Plain `insert_many` — **duplicates on re-run** |
 | `szz_results/{KEY}/szz_results.json` | same | File dump, retains per-file detail |
 
 Two schema notes that matter for anyone extending this:
@@ -448,7 +448,7 @@ diagnostic artefact.
 
 ## 8. Step 4 — PR-commit mapping
 
-**Script** [Mapping/pr_commit_mapper.py](../Mapping/pr_commit_mapper.py) · **Reads** `SZZ_{KEY}`,
+**Script** [Mapping/pr_commit_mapper.py](../../Mapping/pr_commit_mapper.py) · **Reads** `SZZ_{KEY}`,
 `PRs_*` · **Writes** `Buggy_PRs_*`, `NonBuggy_PRs_*`
 
 **This is where the ground-truth label is created.** Everything the models learn depends on the
@@ -456,7 +456,7 @@ two predicates below.
 
 ### 8.1 The buggy path
 
-`map_commits_to_prs()` ([:117](../Mapping/pr_commit_mapper.py#L117)):
+`map_commits_to_prs()` ([:117](../../Mapping/pr_commit_mapper.py#L117)):
 
 1. Collect `SZZ_{KEY}.distinct("bug_introducing_commit")`.
 2. For each SHA, find a PR where `commits.sha == SHA` **or** `merge_commit_sha == SHA`. The second
@@ -466,15 +466,15 @@ two predicates below.
 5. **Optional** observation window, gated by `require_observation_for_buggy` (default **false**):
    when enabled, reject PRs merged after the cutoff.
 6. **Commit-origin validation**, gated by `validate_commit_origin` (default true):
-   `_is_commit_from_pr()` ([:89](../Mapping/pr_commit_mapper.py#L89)) requires the commit's
+   `_is_commit_from_pr()` ([:89](../../Mapping/pr_commit_mapper.py#L89)) requires the commit's
    committer date to be ≥ `PR.createdAt − 1 day`, so an old commit merely *reachable* through
    history is not attributed to the PR.
-7. `_mark_pr_as_buggy()` ([:244](../Mapping/pr_commit_mapper.py#L244)) upserts on `pr_number`
+7. `_mark_pr_as_buggy()` ([:244](../../Mapping/pr_commit_mapper.py#L244)) upserts on `pr_number`
    with `is_buggy: true`, `bug_introducing_commit`, `label_confidence: "high"`, and a
    `validation_criteria` sub-document.
 
 > **Step 6 is inert in the standard pipeline run.** `_is_commit_from_pr()` returns `True`
-> immediately when `self.repo_path` is falsy ([:97-99](../Mapping/pr_commit_mapper.py#L97-L99)),
+> immediately when `self.repo_path` is falsy ([:97-99](../../Mapping/pr_commit_mapper.py#L97-L99)),
 > and `run_pipeline.py` never passes `--repo-path`. So although
 > `mapping.validate_commit_origin: true` and `--skip-validation` is not set, **no origin
 > validation actually occurs** end-to-end, and `validation_criteria.commit_origin_validated`
@@ -482,7 +482,7 @@ two predicates below.
 
 ### 8.2 The non-buggy path
 
-`identify_non_buggy_prs()` ([:276](../Mapping/pr_commit_mapper.py#L276)), only when
+`identify_non_buggy_prs()` ([:276](../../Mapping/pr_commit_mapper.py#L276)), only when
 `--identify-non-buggy` is given (which `run_pipeline.py` always does — without it you get a
 positive-only, unusable dataset):
 
@@ -493,7 +493,7 @@ positive-only, unusable dataset):
 3. `delete_many({})` — the collection is recomputed from scratch every run.
 4. **Observation window, unconditional here:** accept only if
    `mergedAt < now − 365 × observation_period_years` (default 2 years).
-5. `_mark_pr_as_non_buggy()` ([:353](../Mapping/pr_commit_mapper.py#L353)) upserts `is_buggy: false`.
+5. `_mark_pr_as_non_buggy()` ([:353](../../Mapping/pr_commit_mapper.py#L353)) upserts `is_buggy: false`.
 
 ### 8.3 Why the asymmetry is correct
 
@@ -511,7 +511,7 @@ step 5.
 
 `map_commits_to_prs()` resolves `only_merged`, `observation_period_years` and
 `validate_commit_origin` from `get_mapping(...)` **only when the caller passes `None`**
-([:133-140](../Mapping/pr_commit_mapper.py#L133-L140)). But `main()` always passes concrete values
+([:133-140](../../Mapping/pr_commit_mapper.py#L133-L140)). But `main()` always passes concrete values
 derived from CLI flags and their defaults. Therefore:
 
 | Knob | Effective source |
@@ -528,7 +528,7 @@ with the YAML values, which hides the problem.
 
 ## 9. Step 5 — Feature extraction
 
-**Script** [FeatureExtraction/comprehensive_feature_extractor.py](../FeatureExtraction/comprehensive_feature_extractor.py)
+**Script** [FeatureExtraction/comprehensive_feature_extractor.py](../../FeatureExtraction/comprehensive_feature_extractor.py)
 · **Reads** `Buggy_PRs_*`, `NonBuggy_PRs_*`, `PRs_*`, `Issues_*`, `Features_*` · **Writes** `Features_{owner}_{repo}`
 
 In brief — full treatment in **[FEATURE_EXTRACTION.md](FEATURE_EXTRACTION.md)**:
@@ -547,7 +547,7 @@ In brief — full treatment in **[FEATURE_EXTRACTION.md](FEATURE_EXTRACTION.md)*
 
 ## 10. Step 6 — ML data filtering
 
-**Script** [FeatureExtraction/ml_data_filter.py](../FeatureExtraction/ml_data_filter.py)
+**Script** [FeatureExtraction/ml_data_filter.py](../../FeatureExtraction/ml_data_filter.py)
 · **Reads** `Features_*` · **Writes** `ML_Features_{owner}_{repo}`
 
 Never mutates `Features_*`. Three independent modes, combinable in one invocation:
@@ -561,23 +561,23 @@ Never mutates `Features_*`. Three independent modes, combinable in one invocatio
 Filtering and privacy handling:
 
 - **Trivial** — `additions <= 10 AND files_changed <= 2`
-  ([:157](../FeatureExtraction/ml_data_filter.py#L157)). Deletions are not considered, so a
+  ([:157](../../FeatureExtraction/ml_data_filter.py#L157)). Deletions are not considered, so a
   large deletion-only cleanup counts as trivial.
-- **Documentation-only** — [:112](../FeatureExtraction/ml_data_filter.py#L112); see
+- **Documentation-only** — [:112](../../FeatureExtraction/ml_data_filter.py#L112); see
   [FEATURE_EXTRACTION.md §9](FEATURE_EXTRACTION.md#9-step-6--ml_data_filterpy) for why this
   predicate rarely fires in practice.
 - **Anonymisation** — SHA-256 of `salt + value`, truncated to 16 hex chars, prefixed `anon_`
-  ([:48](../FeatureExtraction/ml_data_filter.py#L48)). Applied to `author_login`,
+  ([:48](../../FeatureExtraction/ml_data_filter.py#L48)). Applied to `author_login`,
   `author_company`, `author_location`, `author_bio`; empty stays empty so the `has_*` flags keep
   their meaning; `author_created_at` is dropped. The salt is a hard-coded literal, so hashes are
   stable per author across projects but offer no real protection against a targeted
   re-identification attempt on a known contributor set.
-- Drops 8 `EXCLUDED_FIELDS` ([:280](../FeatureExtraction/ml_data_filter.py#L280)), of which only
+- Drops 8 `EXCLUDED_FIELDS` ([:280](../../FeatureExtraction/ml_data_filter.py#L280)), of which only
   `_id`, `extraction_date`, `data_source` and `author_created_at` actually occur in documents.
 
 Terminal artefact: `ML_Features_*`, exportable to CSV with
-[tools/export_collection_to_csv.py](../tools/export_collection_to_csv.py) or
-[tools/export_collection_to_csv_flatten.py](../tools/export_collection_to_csv_flatten.py).
+[tools/export_collection_to_csv.py](../../tools/export_collection_to_csv.py) or
+[tools/export_collection_to_csv_flatten.py](../../tools/export_collection_to_csv_flatten.py).
 
 ---
 
@@ -606,8 +606,8 @@ incremental watermark, and step 5 reads its own partially-written `Features_*` f
 
 ## 12. Configuration reference
 
-[config/pipeline_config.yml](../config/pipeline_config.yml), loaded once and cached by
-[config/config_loader.py](../config/config_loader.py).
+[config/pipeline_config.yml](../../config/pipeline_config.yml), loaded once and cached by
+[config/config_loader.py](../../config/config_loader.py).
 
 | Key | Status | Notes |
 |---|---|---|
@@ -638,7 +638,7 @@ false, the Mongo URI always falls back to each call site's hard-coded
 
 ## 13. The multi-label pipeline
 
-[Multi-Label-pipeline/](../Multi-Label-pipeline/) is separate extra work: instead of the binary
+[Multi-Label-pipeline/](../../Multi-Label-pipeline/) is separate extra work: instead of the binary
 label, it assigns **five risk types** — `Bug Risk`, `Security Risk`, `Performance Risk`,
 `Maintainability Risk`, `Non-risky` — using **active learning** (query-by-committee with a
 bootstrap ensemble, entropy scoring, k-center-greedy diversity) and an **LLM oracle** built from
@@ -670,8 +670,8 @@ grep -rniE "torch|torch_geometric|\bdgl\b|networkx|adjacency|edge_index|node_fea
 
 Every occurrence of the string "graph" in first-party code is GitHub's GraphQL API
 (`GITHUB_GRAPHQL`, `_graphql_query`, `fetch_pr_files_graphql`). Neither
-[requirements.txt](../requirements.txt) nor
-[Multi-Label-pipeline/requirements.txt](../Multi-Label-pipeline/requirements.txt) declares
+[requirements.txt](../../requirements.txt) nor
+[Multi-Label-pipeline/requirements.txt](../../Multi-Label-pipeline/requirements.txt) declares
 PyTorch, PyTorch Geometric, DGL or NetworkX. No file builds an adjacency structure, edge list, or
 node-feature matrix.
 
@@ -695,11 +695,11 @@ it appears to.
 
 | README claim | Reality |
 |---|---|
-| `Features_*` contains "SZZ Metrics: `szz_issue_count`, `szz_issue_keys`, `szz_origin_issues` (full JSON)" ([README.md:466](../README.md)) | **None exist.** Grepping the 1,784-line extractor for `szz` (case-insensitive) returns zero matches. This matters: the multi-label pipeline depends on `szz_origin_issues` |
+| `Features_*` contains "SZZ Metrics: `szz_issue_count`, `szz_issue_keys`, `szz_origin_issues` (full JSON)" ([README.md:466](../../README.md)) | **None exist.** Grepping the 1,784-line extractor for `szz` (case-insensitive) returns zero matches. This matters: the multi-label pipeline depends on `szz_origin_issues` |
 | "Review Metrics: `review_comments`, `participants_count`" | **Do not exist.** No PR review, comment, or approval data is collected anywhere in the pipeline |
 | "Text Metrics: … `sentiment`" | **Does not exist.** No sentiment analysis in the codebase |
 | Field names `changed_files`, `code_churn`, `body_length`, `author_prior_commits`, `author_experience_days` | Paraphrases. Real keys: `files_changed`, `total_churn`, `description_length`, `author_prior_prs_in_project`, `author_account_age_days` |
-| `textstat` used for readability | Declared in `requirements.txt` and never imported. Readability is a hand-rolled Coleman-Liau at [extractor:256](../FeatureExtraction/comprehensive_feature_extractor.py#L256) |
+| `textstat` used for readability | Declared in `requirements.txt` and never imported. Readability is a hand-rolled Coleman-Liau at [extractor:256](../../FeatureExtraction/comprehensive_feature_extractor.py#L256) |
 | `source venv/bin/activate` for Windows | Windows venvs use `venv\Scripts\activate` |
 | "No configuration changes needed for Apache projects" | True only if `jira.base_url` already points at Apache; it ships pointing elsewhere after a WildFly/Hibernate run |
 
@@ -708,17 +708,17 @@ it appears to.
 | Issue | Location | Effect |
 |---|---|---|
 | **Pipeline works only via the Jira CSV path** — downstream code reads CSV column names from `raw_data`, but the REST path stores Jira JSON there | [§5](#-the-two-acquisition-paths-produce-different-raw_data-shapes) | If REST succeeds, step 3's bug corpus matches nothing → empty positive class, no error raised |
-| `SZZ_{KEY}.files` always `[]` | writer sets `file_path`, reader expects `files` ([orchestrator:154](../SZZAnalysis/szz_orchestrator.py#L154)) | Per-file SZZ detail lost from Mongo |
-| SZZ upsert key omits file path | [orchestrator:138](../SZZAnalysis/szz_orchestrator.py#L138) | Multi-file fixes collapse, last-write-wins |
-| `SZZ_*_enhanced` uses `insert_many` | [enhanced:313](../SZZAnalysis/szz_pydriller_native_enhanced.py#L313) | Duplicate rows on every re-run |
+| `SZZ_{KEY}.files` always `[]` | writer sets `file_path`, reader expects `files` ([orchestrator:154](../../SZZAnalysis/szz_orchestrator.py#L154)) | Per-file SZZ detail lost from Mongo |
+| SZZ upsert key omits file path | [orchestrator:138](../../SZZAnalysis/szz_orchestrator.py#L138) | Multi-file fixes collapse, last-write-wins |
+| `SZZ_*_enhanced` uses `insert_many` | [enhanced:313](../../SZZAnalysis/szz_pydriller_native_enhanced.py#L313) | Duplicate rows on every re-run |
 | Commit-origin validation inert | `--repo-path` never passed by `run_pipeline.py` | `validation_criteria` records a check that never ran |
-| Three `mapping.*` knobs unreachable from YAML | [mapper:133-140](../Mapping/pr_commit_mapper.py#L133-L140) | Editing the YAML silently has no effect |
-| `commits(first: 100)` with no pagination | [collector:262](../DataCollection/PRCollection/github_pr_collector.py#L262) | Long-lived PRs truncated; step 4 can miss their SHAs |
-| Rotate-on-`RATE_LIMITED` without sleeping | [collector:135-139](../DataCollection/PRCollection/github_pr_collector.py#L135-L139) | Tight retry loop when only one token is configured |
-| Incremental fetch assumes PR number ↔ date monotonicity | [collector:385](../DataCollection/PRCollection/github_pr_collector.py#L385) | Can terminate early and miss PRs |
-| Step 2 skipped silently when no token | [run_pipeline:85-87](../run_pipeline.py#L85-L87) | Missing credentials surface as an empty dataset several steps later |
-| Non-buggy set recomputed via `delete_many` | [mapper:309](../Mapping/pr_commit_mapper.py#L309) | Not incremental; label churn between runs as the 2-year cutoff moves |
-| PRs filtered out of the buggy path are eligible as non-buggy | [mapper:295](../Mapping/pr_commit_mapper.py#L295) | Known bug-carriers can land in the negative class |
+| Three `mapping.*` knobs unreachable from YAML | [mapper:133-140](../../Mapping/pr_commit_mapper.py#L133-L140) | Editing the YAML silently has no effect |
+| `commits(first: 100)` with no pagination | [collector:262](../../DataCollection/PRCollection/github_pr_collector.py#L262) | Long-lived PRs truncated; step 4 can miss their SHAs |
+| Rotate-on-`RATE_LIMITED` without sleeping | [collector:135-139](../../DataCollection/PRCollection/github_pr_collector.py#L135-L139) | Tight retry loop when only one token is configured |
+| Incremental fetch assumes PR number ↔ date monotonicity | [collector:385](../../DataCollection/PRCollection/github_pr_collector.py#L385) | Can terminate early and miss PRs |
+| Step 2 skipped silently when no token | [run_pipeline:85-87](../../run_pipeline.py#L85-L87) | Missing credentials surface as an empty dataset several steps later |
+| Non-buggy set recomputed via `delete_many` | [mapper:309](../../Mapping/pr_commit_mapper.py#L309) | Not incremental; label churn between runs as the 2-year cutoff moves |
+| PRs filtered out of the buggy path are eligible as non-buggy | [mapper:295](../../Mapping/pr_commit_mapper.py#L295) | Known bug-carriers can land in the negative class |
 | No refactor/test filtering in SZZ | [§7.4](#74-which-szz-is-this) | Primary label-noise source |
 
 Step-5-specific issues (dead `--workers`/`--batch-size`, caches that never hit, silent
@@ -751,7 +751,7 @@ per-class error rate can only get worse. Quantifying label noise on a sampled su
 doing before adding classes.
 
 **4 · The risk taxonomy is prototype-only and its data is unreproducible.** The five labels exist
-solely in [Multi-Label-pipeline/](../Multi-Label-pipeline/), and its input depends on an
+solely in [Multi-Label-pipeline/](../../Multi-Label-pipeline/), and its input depends on an
 `ML_Label_Input_*` collection plus an `szz_origin_issues` field produced by no checked-in script.
 Reconstructing that enrichment — joining SZZ-traced follow-up issues back onto each PR — is a
 prerequisite for reusing any of that work. The machinery is sound; the data path is missing.

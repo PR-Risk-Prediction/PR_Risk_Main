@@ -1,7 +1,7 @@
 # AST corpus measurement: Kafka, 4,399 pull requests
 
 > **Status: result.** This is the measurement
-> [EXTENDING_THE_GNN.md §5.4.3](../../EXTENDING_THE_GNN.md#543-what-we-do-instead) requires before any
+> [EXTENDING_THE_GNN.md §5.4.3](../../design/EXTENDING_THE_GNN.md#543-what-we-do-instead) requires before any
 > size bound is chosen. That section is explicit that a threshold must be anchored to data rather
 > than picked, after an earlier draft's caps turned out to be invented.
 >
@@ -82,7 +82,7 @@ Only **11 pull requests in the whole corpus exceed 20,000 nodes**, and exactly o
 This is a long thin tail, not a broad heavy one.
 
 **A cap on the mean would be the wrong instrument**, exactly as
-[§5.4.2](../../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) argued. A cap low enough to
+[§5.4.2](../../design/EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) argued. A cap low enough to
 constrain the 0.3% would truncate the 99.7% that need no constraint at all.
 
 **Node-budget batching is confirmed as the right one, and is comfortable.** With the current

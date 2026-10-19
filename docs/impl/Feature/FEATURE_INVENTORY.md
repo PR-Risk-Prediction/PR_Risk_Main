@@ -474,7 +474,7 @@ n_params_before / n_params_after
 ```
 
 Cheapest useful work in the whole AST plan, and it needs no parser. It is stage 1 of the staged plan
-in [EXTENDING_THE_GNN.md](../../EXTENDING_THE_GNN.md#8-a-staged-plan).
+in [EXTENDING_THE_GNN.md](../../design/EXTENDING_THE_GNN.md#8-a-staged-plan).
 
 ### 9.2 From the parser
 

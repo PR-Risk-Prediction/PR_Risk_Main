@@ -12,7 +12,7 @@ body it introduced, rather than as a bare node with nothing underneath.
 community detection, which is stochastic, so the same pull request would produce
 a different graph on different runs and the explanation-stability experiments
 would end up measuring graph variance rather than explainer variance. See
-docs/EXTENDING_THE_GNN.md section 5.4.1.
+docs/design/EXTENDING_THE_GNN.md section 5.4.1.
 
 There is no size cap. The distribution of retained node counts is reported
 first, and the tail is handled by batching on a node budget rather than by
