@@ -382,6 +382,10 @@ def objective(trial, args):
         dropout=dropout,
         conv_type=conv_type,
         sage_aggr=sage_aggr,
+        # Fixed for the whole study, never tuned. The readout defines the arm,
+        # so tuning it would mix architecture selection with hyperparameters
+        # and neither result could be read.
+        readout=getattr(args, "readout", "pr_only"),
     ).to(device)
     
     # ============================================================================
