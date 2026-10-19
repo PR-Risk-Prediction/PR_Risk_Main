@@ -3,7 +3,7 @@ Run the AST pipeline over a whole project and report what it produces.
 
 This exists to produce one number that the design documents require before any
 size bound can be chosen: the distribution of retained node counts per pull
-request. `docs/EXTENDING_THE_GNN.md` section 5.4.3 is explicit that a threshold
+request. `docs/design/EXTENDING_THE_GNN.md` section 5.4.3 is explicit that a threshold
 has to be anchored to a measurement rather than picked, and section 5.4.2
 records that an earlier draft's caps were invented and removed.
 

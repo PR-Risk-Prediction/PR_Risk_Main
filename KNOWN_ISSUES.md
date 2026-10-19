@@ -18,8 +18,8 @@ graphs built after. No graphs had been built on our side at the time, so nothing
 and the reproduction baseline will be run in both configurations so the difference is measured
 rather than assumed.
 
-Full detail with file and line citations is in `docs/PIPELINE.md` §15,
-`docs/FEATURE_EXTRACTION.md` §11 and `docs/MULTI_LABEL_PIPELINE.md` §11.
+Full detail with file and line citations is in `docs/inherited/PIPELINE.md` §15,
+`docs/inherited/FEATURE_EXTRACTION.md` §11 and `docs/inherited/MULTI_LABEL_PIPELINE.md` §11.
 
 Issues 1 to 23 were found by reading the code. Issues 24 onwards were found later by measuring
 against the live database, and are listed in their own table because two of them would rank near the
@@ -32,8 +32,8 @@ Ordered by how much damage each can do while looking like nothing is wrong.
 
 | # | Issue | Effect | Where |
 |---|---|---|---|
-| 1 | The Jira REST path stores Jira JSON in `raw_data`, but every downstream reader expects CSV column names | If REST succeeds, the step-3 bug corpus matches nothing and the positive class is silently empty. No error is raised. The pipeline only works via the CSV bulk-export path | `docs/PIPELINE.md` §5 |
-| 2 | No refactoring or test-file filter in SZZ | A reformat, a licence-header sweep or a mass rename that happens to be the last toucher of a line is attributed as bug-introducing. This is the dominant label-noise source and the main thing PR-SZZ should improve | `docs/PIPELINE.md` §7.4 |
+| 1 | The Jira REST path stores Jira JSON in `raw_data`, but every downstream reader expects CSV column names | If REST succeeds, the step-3 bug corpus matches nothing and the positive class is silently empty. No error is raised. The pipeline only works via the CSV bulk-export path | `docs/inherited/PIPELINE.md` §5 |
+| 2 | No refactoring or test-file filter in SZZ | A reformat, a licence-header sweep or a mass rename that happens to be the last toucher of a line is attributed as bug-introducing. This is the dominant label-noise source and the main thing PR-SZZ should improve | `docs/inherited/PIPELINE.md` §7.4 |
 | 3 | PRs filtered out of the buggy path remain eligible as non-buggy | Known bug-carriers can land in the negative class | `Mapping/pr_commit_mapper.py:295` |
 | 4 | `SZZ_{KEY}.files` is always `[]` | The writer sets a single `file_path` string; the reader expects `files`. Per-file SZZ detail survives only in the `szz_results/` JSON dump and the `_enhanced` collection. We need that detail later for explanation localisation | `SZZAnalysis/szz_orchestrator.py:154` |
 | 5 | The SZZ upsert key omits the file path | When one fix touches several files that blame to the same introducing commit, the rows collapse to one document, last write wins | `SZZAnalysis/szz_orchestrator.py:138` |
@@ -41,7 +41,7 @@ Ordered by how much damage each can do while looking like nothing is wrong.
 | 7 | Three output directories in `llm_oracle_labeling` are never created | `AcceptedLabels/`, `HumanEscalation/` and `ModelIntermediateOutputs/{model}/` are written with a bare `to_csv`. On a clean checkout this raises `FileNotFoundError`, which is swallowed and surfaces as a confusing crash one loop later | `Multi-Label-pipeline/llm_oracle_labeling/` |
 | 8 | Risk-type labels are mapped by positional index into `RISK_TYPE_LABELS` | Reordering that list silently relabels the entire dataset. No name lookup, no assertion | `Multi-Label-pipeline/extract_and_assign_labels.py:78-91` |
 | 9 | Escalated PRs are removed from the pool and never returned | The loop permanently discards exactly its hardest, most informative examples. `human_needed_*.csv` is write-only, nothing reads it | `Multi-Label-pipeline/llm_oracle_labeling/merger.py` |
-| 10 | `Non-risky` is unreachable through the loop | The candidate pool is restricted to PRs that have SZZ origin issues, while the oracle's rules forbid returning `Non-risky` when such issues exist. The class can only enter via the hand-built seed | `docs/MULTI_LABEL_PIPELINE.md` §5.2, §11 |
+| 10 | `Non-risky` is unreachable through the loop | The candidate pool is restricted to PRs that have SZZ origin issues, while the oracle's rules forbid returning `Non-risky` when such issues exist. The class can only enter via the hand-built seed | `docs/inherited/MULTI_LABEL_PIPELINE.md` §5.2, §11 |
 | 11 | `commits(first: 100)` with no pagination | Long-lived PRs are truncated, so step 4 can miss their SHAs | `DataCollection/PRCollection/github_pr_collector.py:262` |
 | 12 | Incremental fetch assumes PR number and date move together | Can terminate early and miss PRs | `DataCollection/PRCollection/github_pr_collector.py:385` |
 | 13 | Token rotation on `RATE_LIMITED` without sleeping | Tight retry loop when only one token is configured | `DataCollection/PRCollection/github_pr_collector.py:135-139` |
@@ -60,7 +60,7 @@ Ordered by how much damage each can do while looking like nothing is wrong.
 
 Added 2026-09-14 during the AST data-availability study. Every row here was verified against
 `prism_kafka_test`, not inferred from the code. Evidence and method in
-[docs/impl/AST_DATA_AVAILABILITY.md](docs/impl/AST/AST_DATA_AVAILABILITY.md).
+[docs/impl/AST/AST_DATA_AVAILABILITY.md](docs/impl/AST/AST_DATA_AVAILABILITY.md).
 
 | # | Issue | Effect | Where |
 |---|---|---|---|

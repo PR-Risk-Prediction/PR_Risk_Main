@@ -180,7 +180,7 @@ fall back to qualified-name matching when the mapping is absent.
 could not parse. A threshold on ERROR coverage is needed. Measure the distribution before choosing
 one, the same discipline as the node-count cap.
 
-**No size cap.** Per [EXTENDING_THE_GNN §5.4.2](../../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all).
+**No size cap.** Per [EXTENDING_THE_GNN §5.4.2](../../design/EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all).
 Measure the distribution first and handle the tail with node-budget batching.
 
 **Determinism.** Every step above is deterministic given the same two commits. This is deliberate and
@@ -399,7 +399,7 @@ That is a direct human-generated risk signal.
 **It corroborates the process-risk axis.** Li found convention-violation comments concentrate on
 external contributors (83.9%, 60.1%, 80.7%) and on a contributor's **first five submissions** (68.4%,
 75.1%, 91.9%). That is independent evidence for what our coarse head is meant to capture
-([EXTENDING_THE_GNN, the two axes](../../EXTENDING_THE_GNN.md#the-two-axes)).
+([EXTENDING_THE_GNN, the two axes](../../design/EXTENDING_THE_GNN.md#the-two-axes)).
 
 ### 5.2 Node features
 
@@ -497,7 +497,7 @@ Three options, and only one is right.
 sample, and set the presence flag accordingly. The model then learns to operate with and without
 them. This is not a new technique and it fits the architecture we already have, because the per-type
 readout already emits presence flags for empty node types
-([EXTENDING_THE_GNN §5.5](../../EXTENDING_THE_GNN.md#55-the-readout-and-why-depth-is-no-longer-the-question)).
+([EXTENDING_THE_GNN §5.5](../../design/EXTENDING_THE_GNN.md#55-the-readout-and-why-depth-is-no-longer-the-question)).
 
 **Evaluate T0 and T1 separately and report both.** The interesting number is the delta: how much does
 review discussion improve the risk estimate. Nobody in the surveyed literature reports that, because

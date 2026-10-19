@@ -9,7 +9,7 @@ on Kafka, 40 percent of pull requests have no merge commit at all.
 Everything here reads the local clone. There are no API calls and no rate limits,
 but the clone must have the PR head, which `tools/fetch_pr_refs.py` provides.
 
-See docs/impl/AST_DATA_AVAILABILITY.md sections 2.3 and 7.
+See docs/impl/AST/AST_DATA_AVAILABILITY.md sections 2.3 and 7.
 """
 
 from __future__ import annotations
@@ -371,7 +371,7 @@ class GitSourceProvider:
         Lines in the file before the change. This is Kamei's `LT`.
 
         Computed here because the blob is already being fetched, so it costs
-        nothing extra. See docs/impl/FEATURE_EXPANSION_AND_EXPERIMENT.md section 2.
+        nothing extra. See docs/impl/Feature/FEATURE_EXPANSION_AND_EXPERIMENT.md section 2.
         """
         content = self.file_at(sha, path)
         if content is None:

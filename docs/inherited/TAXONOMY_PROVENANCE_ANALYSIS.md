@@ -6,7 +6,7 @@
 > Written after reading the predecessor final report cover to cover, the inherited oracle code, our
 > own proposal, and after querying the live MongoDB corpus directly.
 >
-> Companion to [PR_Risk_Taxonomy_Research_Guide.md](PR_Risk_Taxonomy_Research_Guide.md), which this
+> Companion to [PR_Risk_Taxonomy_Research_Guide.md](../design/PR_Risk_Taxonomy_Research_Guide.md), which this
 > document partly corrects. Background on the labelling machinery is in
 > [MULTI_LABEL_PIPELINE.md](MULTI_LABEL_PIPELINE.md).
 
@@ -106,7 +106,7 @@ which is the first thing a taxonomy paper would report.
 
 The report prose is thin. The implementation is not. The authoritative definition is the oracle
 prompt, still in the repository at
-[prompt_builder.py:5-104](../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L5-L104),
+[prompt_builder.py:5-104](../../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L5-L104),
 and reproduced as Figure 4.7 on p. 64 of the report.
 
 Reading it changes the picture, so it is worth quoting exactly.
@@ -115,13 +115,13 @@ Reading it changes the picture, so it is worth quoting exactly.
 
 > "Analyze a pull request (PR) and determine its **symptom-level** risk types based strictly on
 > SZZ-linked origin issues and **observable failure evidence**."
-> ([prompt_builder.py:6-9](../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L6-L9))
+> ([prompt_builder.py:6-9](../../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L6-L9))
 
 And the core principle:
 
 > "You must base ALL risk decisions on empirically observed failures reported in SZZ origin issues.
 > Do NOT speculate, predict, or infer hypothetical risks."
-> ([prompt_builder.py:33-36](../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L33-L36))
+> ([prompt_builder.py:33-36](../../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L33-L36))
 
 This is the single most important fact about the taxonomy, and it is absent from the report prose.
 **The four types are not quality attributes of the code change. They are symptom classes of the
@@ -141,7 +141,7 @@ not the diff.
 ### The decision rules
 
 These matter because they pre-empt part of the criticism in the research guide
-([prompt_builder.py:77-97](../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L77-L97)):
+([prompt_builder.py:77-97](../../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L77-L97)):
 
 - If SZZ origin issues exist, never return Non-risky, and assign at least one label.
 - Select Performance Risk only if the issue explicitly reports latency, throughput, memory, CPU or
@@ -218,7 +218,7 @@ cited. Security is the gap.
 
 This is the most interesting one, because it is in the code rather than the prose.
 `analyze_issue_complexity()` at
-[comprehensive_feature_extractor.py:375-416](../FeatureExtraction/comprehensive_feature_extractor.py#L375-L416)
+[comprehensive_feature_extractor.py:375-416](../../FeatureExtraction/comprehensive_feature_extractor.py#L375-L416)
 buckets linked-issue text with four keyword lists:
 
 ```python
@@ -303,7 +303,7 @@ taxonomy cannot have come from here, and cannot be validated against here.
 This is the finding that settles the question.
 
 The SZZ stage selects fixing issues with a hard filter at
-[szz_orchestrator.py:94](../SZZAnalysis/szz_orchestrator.py#L94):
+[szz_orchestrator.py:94](../../SZZAnalysis/szz_orchestrator.py#L94):
 
 ```python
 {"issue_type": "Bug", "status": {"$in": ["Closed", "Resolved", "Done"]}, ...}
@@ -391,7 +391,7 @@ rather than an appeal to inheritance. It is developed into a position in section
 
 ## 7. Accuracy audit of the research guide
 
-[PR_Risk_Taxonomy_Research_Guide.md](PR_Risk_Taxonomy_Research_Guide.md) is broadly sound and its
+[PR_Risk_Taxonomy_Research_Guide.md](../design/PR_Risk_Taxonomy_Research_Guide.md) is broadly sound and its
 recommended process is standard practice. Its references were spot-checked and hold up. The points
 below are the ones that need correcting or qualifying before any of it goes into the proposal.
 
@@ -467,7 +467,7 @@ only Performance, while another may assign both Bug and Performance".
 The inherited protocol already has a rule for exactly this:
 
 > "If one risk is a downstream consequence of another, select ONLY the primary symptom-level risk."
-> ([prompt_builder.py:89](../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L89))
+> ([prompt_builder.py:89](../../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L89))
 
 The rule may be insufficient, and testing it would be a real contribution. But a report that
 presents the ambiguity as unaddressed will be weaker in front of anyone who has read the
@@ -514,7 +514,7 @@ review benchmarks". That is a much stronger sentence, and it costs one citation.
   stating it broadly.
 - **§5.3's "Unknown must never be converted into absent"** is correct and important, and it is
   already reflected in our proposal §4.2 and in
-  [EXTENDING_THE_GNN.md §6](EXTENDING_THE_GNN.md#the-mask-has-to-be-per-label-not-per-pr). Worth
+  [EXTENDING_THE_GNN.md §6](../design/EXTENDING_THE_GNN.md#the-mask-has-to-be-per-label-not-per-pr). Worth
   noting as settled rather than open.
 
 ### Correction 8: the proposal's own §4.1 is self-contradictory
@@ -637,7 +637,7 @@ exist, so a label that failed 2-of-3 agreement can be marked unknown rather than
 negative. This has to happen before the votes are collapsed. It also yields the first
 inter-annotator agreement figures anyone has for this taxonomy, which closes the gap identified in
 section 2. Already specified in
-[EXTENDING_THE_GNN.md §6](EXTENDING_THE_GNN.md#the-mask-has-to-be-per-label-not-per-pr) and proposal
+[EXTENDING_THE_GNN.md §6](../design/EXTENDING_THE_GNN.md#the-mask-has-to-be-per-label-not-per-pr) and proposal
 §4.2, so this is execution, not design.
 
 **4. Run open coding on 100 to 150 origin issues with an "other" option.** This is the one
@@ -714,10 +714,10 @@ as quoted from the guide.
 
 - `PR_Score_final_report.pdf`, predecessor final report, 91 pages, 39 references. Taxonomy at §3.3.2,
   p. 38. Prompt template at Figure 4.7, p. 64. Results at Tables 4.5 and 4.6, pp. 65 and 67.
-- [prompt_builder.py:5-104](../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L5-L104),
+- [prompt_builder.py:5-104](../../Multi-Label-pipeline/llm_oracle_labeling/prompt_builder.py#L5-L104),
   the authoritative operational definitions.
-- [szz_orchestrator.py:94](../SZZAnalysis/szz_orchestrator.py#L94), the `issue_type: "Bug"` filter.
-- [comprehensive_feature_extractor.py:375-416](../FeatureExtraction/comprehensive_feature_extractor.py#L375-L416),
+- [szz_orchestrator.py:94](../../SZZAnalysis/szz_orchestrator.py#L94), the `issue_type: "Bug"` filter.
+- [comprehensive_feature_extractor.py:375-416](../../FeatureExtraction/comprehensive_feature_extractor.py#L375-L416),
   the four keyword buckets.
 - MongoDB databases `prism_kafka_test`, `prism_hadoop_test`, `prism_flink_test`, queried
   2026-09-18 for all counts in sections 5 and 6.

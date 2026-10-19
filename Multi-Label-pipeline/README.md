@@ -151,5 +151,5 @@ this README supersedes it.
 
 ## Full detail
 
-`docs/MULTI_LABEL_PIPELINE.md` covers all of this with file and line citations, including the full
+`docs/inherited/MULTI_LABEL_PIPELINE.md` covers all of this with file and line citations, including the full
 technique inventory and a gap analysis for our project.

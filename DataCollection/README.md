@@ -92,5 +92,5 @@ becomes a tight retry loop. Issue 13.
 
 ## Full detail
 
-`docs/PIPELINE.md` sections 5 and 6 cover both stages with file and line citations, including the
+`docs/inherited/PIPELINE.md` sections 5 and 6 cover both stages with file and line citations, including the
 two `raw_data` shapes.

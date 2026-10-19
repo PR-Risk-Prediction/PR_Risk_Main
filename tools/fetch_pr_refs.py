@@ -11,7 +11,7 @@ Measured cost on apache/kafka: about 30 KiB per pull request after repacking.
 Roughly 210 MB for a 7,000 PR working set. Unpacked it looks about four times
 worse, which is why this runs `git gc` at the end unless told not to.
 
-See docs/impl/AST_DATA_AVAILABILITY.md section 7.
+See docs/impl/AST/AST_DATA_AVAILABILITY.md section 7.
 
 Usage
 -----

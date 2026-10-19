@@ -1,62 +1,108 @@
-# `docs/` — analysis and design
+# `docs/`: analysis, design and studies
 
-Eleven documents. They fall into two groups, and the distinction matters when reading them.
+The documents are grouped by what they are, because that decides how to read them.
 
-**Analysis of the inherited code.** Written while reading the previous team's implementation, to
-work out what it actually does rather than what its README claims. A secondary source: accurate on
-mechanism, but recording our reading rather than the original authors' intent. Every claim about
-their code cites a file and a line so it can be checked.
+```
+docs/
+  inherited/       analysis of the code we inherited
+  design/          what we are building, and why
+  impl/            implementation research, specifications and status, by topic
+    AST/  Feature/  Graph/
+  studies/         empirical studies and discussion papers, with their PDF editions
+  presentations/   slide material
+    proposal/  progress-2026-10-06/
+  report_kit/      the tool that builds the PDF reports, and its guide
+  assets/          images used by other documents
+```
 
-**Design for our extensions.** What we intend to build, and why. These are decisions with reasoning
-attached, not descriptions of existing code.
+## `inherited/`: analysis of the inherited code
 
-## Analysis of inherited code
+Written while reading the previous team's implementation, to work out what it actually does rather
+than what its README claims. A secondary source: accurate on mechanism, but recording our reading
+rather than the original authors' intent. Every claim about their code cites a file and a line.
 
 | Document | Covers |
 |---|---|
-| `PIPELINE.md` | The six collection stages end to end. Data flow, orchestration contract, collection reference, config reference, and a consolidated discrepancy list |
-| `FEATURE_EXTRACTION.md` | All 134 features by group, label provenance, leakage controls, measured data-quality rates, and what code-level features would add |
-| `GNN_ARCHITECTURE.md` | The inherited graph and model. Node types, edge types, features, how the diff reaches the model, and four limitations worth knowing |
-| `MULTI_LABEL_PIPELINE.md` | The risk-type labelling pipeline: taxonomy, active learning, LLM oracle, consensus, and the gaps that stop it running |
-| `TAXONOMY_PROVENANCE_ANALYSIS.md` | Where the four risk types came from, what justifies them, and what the corpus can actually support. Answers the evaluator's taxonomy question with measurements |
+| [PIPELINE.md](inherited/PIPELINE.md) | The six collection stages end to end: data flow, orchestration, collections, configuration, and a consolidated list of discrepancies |
+| [FEATURE_EXTRACTION.md](inherited/FEATURE_EXTRACTION.md) | All 134 features by group, label provenance, leakage controls and measured data-quality rates |
+| [GNN_ARCHITECTURE.md](inherited/GNN_ARCHITECTURE.md) | The inherited graph and model: node and edge types, features, how the diff reaches the model, and four limitations |
+| [MULTI_LABEL_PIPELINE.md](inherited/MULTI_LABEL_PIPELINE.md) | The risk-type labelling pipeline: taxonomy, active learning, LLM oracle, consensus, and the gaps that stop it running |
+| [TAXONOMY_PROVENANCE_ANALYSIS.md](inherited/TAXONOMY_PROVENANCE_ANALYSIS.md) | Where the four risk types came from, what justifies them, and what the corpus can support |
 
-## Design for our work
+## `design/`: our design
+
+Decisions with their reasoning, not descriptions of existing code.
 
 | Document | Covers |
 |---|---|
-| `EXTENDING_THE_GNN.md` | The core design document. Multi-label risk head, method and AST nodes, the readout, and the labelling loop |
-| `EXPLAINABILITY.md` | The explanation component. Masks over a heterogeneous graph, one per risk type, and how a mask becomes a report a developer can act on |
-| `METHODOLOGY_DIAGRAMS.md` | Mermaid diagrams for the proposal, mirroring the previous team's slide structure, plus what changed and why |
-| `GNN_VARIANT_STUDY_AND_FIGURES.md` | The convolution comparison we are missing, and figure sources |
-| `LITREVIEW_INSIGHT5_EXPLAINABILITY.md` | Literature review material on explainability, with verified citations |
-| `PR_Risk_Taxonomy_Research_Guide.md` | Proposed process for deriving and validating the risk taxonomy. Read alongside `TAXONOMY_PROVENANCE_ANALYSIS.md`, which corrects parts of it |
+| [EXTENDING_THE_GNN.md](design/EXTENDING_THE_GNN.md) | The core design: the multi-label risk head, method and AST nodes, the readout, and the labelling loop |
+| [EXPLAINABILITY.md](design/EXPLAINABILITY.md) | The explanation component: actionable counterfactuals made by editing the PR's source, rebuilt and re-scored, plus the context, practice and wording checks and the report a developer reads |
+| [GNN_VARIANT_STUDY_AND_FIGURES.md](design/GNN_VARIANT_STUDY_AND_FIGURES.md) | The convolution comparison we are missing, and figure sources |
+| [PR_Risk_Taxonomy_Research_Guide.md](design/PR_Risk_Taxonomy_Research_Guide.md) | A process for deriving and validating the risk taxonomy. Read with `inherited/TAXONOMY_PROVENANCE_ANALYSIS.md`, which corrects parts of it |
+
+## `impl/`: implementation research and status
+
+| Document | Covers |
+|---|---|
+| [GRAPH_FEATURE_EXPANSION_STATUS.md](impl/GRAPH_FEATURE_EXPANSION_STATUS.md) | Status of the feature expansion and the AST extraction: what was built, the defects found, and the measurements that shaped the plan |
+| [AST/AST_DATA_AVAILABILITY.md](impl/AST/AST_DATA_AVAILABILITY.md) | Whether the AST can be built from what the pipeline collects, with measured evidence |
+| [AST/AST_CORPUS_MEASUREMENT.md](impl/AST/AST_CORPUS_MEASUREMENT.md) | The AST extraction run over 4,399 Kafka PRs, and what it measured |
+| [Graph/NODE_FEATURE_DESIGN.md](impl/Graph/NODE_FEATURE_DESIGN.md) | How the AST is computed and what goes in the new node types |
+| [Feature/FEATURE_INVENTORY.md](impl/Feature/FEATURE_INVENTORY.md) | Every feature the inherited pipeline collects, and what the new nodes can reuse |
+| [Feature/FEATURE_EXPANSION_AND_EXPERIMENT.md](impl/Feature/FEATURE_EXPANSION_AND_EXPERIMENT.md) | The feature catalogue, the fixed experimental setup and the protocol |
+| [Feature/Feature_List.md](impl/Feature/Feature_List.md), [Feature/Feature_Explanations.md](impl/Feature/Feature_Explanations.md) | Features found in the literature, and what each means |
+
+## `studies/`: studies and discussion papers
+
+| Document | Covers |
+|---|---|
+| [EMPIRICAL_STUDY_DESIGN.md](studies/EMPIRICAL_STUDY_DESIGN.md) | The empirical study that tests our methodology: what the model relies on, and whether its explanations reach the code a later fix changed. PDF edition: [Empirical_Study_Design.pdf](studies/Empirical_Study_Design.pdf), built from [report_src/](studies/report_src/) |
+| [Process_Features_Two_Head_Design.pdf](studies/Process_Features_Two_Head_Design.pdf) | Discussion paper of 13 October 2026: why author and history signals stay in the model but leave the explanation |
+
+## `presentations/`: slide material
+
+| Document | Covers |
+|---|---|
+| [proposal/METHODOLOGY_DIAGRAMS.md](presentations/proposal/METHODOLOGY_DIAGRAMS.md) | Mermaid diagrams for the proposal's methodology section, and what changed from the previous team's slides |
+| [proposal/LITREVIEW_INSIGHT5_EXPLAINABILITY.md](presentations/proposal/LITREVIEW_INSIGHT5_EXPLAINABILITY.md) | Literature review slides on explainability, with verified citations |
+| [progress-2026-10-06/](presentations/progress-2026-10-06/) | The 6 October 2026 progress report: ten draw.io diagrams for the methodology slides, presenter notes, and the three diagrams they revised |
+
+## `report_kit/`: building PDF reports
+
+[report_kit/](report_kit/) builds the PDF reports in the house style. [SKILL.md](report_kit/SKILL.md)
+is the guide to writing, styling and drawing them; `template/` is a starting point.
 
 ## Where to start
 
-Reading in this order gets you from nothing to the current design in four documents:
+Four documents take you from nothing to the current design:
 
-1. `PIPELINE.md` sections 1 and 2 for the data flow.
-2. `GNN_ARCHITECTURE.md` for what the model is today.
-3. `EXTENDING_THE_GNN.md` for what we are changing and why.
-4. `EXPLAINABILITY.md` for what happens after a prediction.
+1. [inherited/PIPELINE.md](inherited/PIPELINE.md) sections 1 and 2, for the data flow.
+2. [inherited/GNN_ARCHITECTURE.md](inherited/GNN_ARCHITECTURE.md), for what the model is today.
+3. [design/EXTENDING_THE_GNN.md](design/EXTENDING_THE_GNN.md), for what we are changing and why.
+4. [design/EXPLAINABILITY.md](design/EXPLAINABILITY.md), for what happens after a prediction.
 
-`FEATURE_EXTRACTION.md` and `MULTI_LABEL_PIPELINE.md` are reference material. Read the section you
-need rather than the whole thing.
+Then [studies/EMPIRICAL_STUDY_DESIGN.md](studies/EMPIRICAL_STUDY_DESIGN.md) for how the design will
+be tested. `inherited/FEATURE_EXTRACTION.md` and `inherited/MULTI_LABEL_PIPELINE.md` are reference
+material: read the section you need.
 
 ## Conventions
 
-**Citations are `file:line` links** relative to this directory, so `../SZZAnalysis/szz_orchestrator.py#L138`
-resolves from the repository root. All of them were verified after the migration: no missing files,
-no out-of-range line numbers, no broken anchors.
+**Citations are `file:line` links** relative to the document, so from `inherited/PIPELINE.md` the
+link `../../SZZAnalysis/szz_orchestrator.py#L138` resolves to the repository's `SZZAnalysis/`. After
+the reorganisation of 19 October 2026 every relative link in the repository was checked: no missing
+files, no missing anchors, no line numbers past the end of a file.
 
 **Claims are separated from recommendations.** Where a document says something is broken, it cites
 the line. Where it recommends a design, it gives the reasoning and usually the alternative that was
 rejected.
 
-**Corrections are marked in place and dated** rather than silently edited. `MULTI_LABEL_PIPELINE.md`
+**Corrections are marked in place and dated** rather than silently edited. `inherited/MULTI_LABEL_PIPELINE.md`
 section 11 carries one: an earlier claim that `szz_origin_issues` was produced by nothing turned out
 to be wrong, because the script that produces it was deleted from the branch tip rather than never
 written.
+
+**PDF editions sit next to their markdown.** The markdown is the working source; the PDF is the
+edition for supervisors, built with `report_kit/`.
 
 ## Related
 

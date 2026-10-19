@@ -5,8 +5,8 @@
 >
 > Drawn at proposal level. Each diagram is meant to fit one slide, so tools and stages are named but
 > parameters, thresholds and library calls are not. Implementation detail lives in
-> [GNN_ARCHITECTURE.md](GNN_ARCHITECTURE.md), [EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md) and
-> [EXPLAINABILITY.md](EXPLAINABILITY.md).
+> [GNN_ARCHITECTURE.md](../../inherited/GNN_ARCHITECTURE.md), [EXTENDING_THE_GNN.md](../../design/EXTENDING_THE_GNN.md) and
+> [EXPLAINABILITY.md](../../design/EXPLAINABILITY.md).
 
 ---
 
@@ -388,7 +388,7 @@ graph LR
 - **The oracle is allowed to return all four labels off.** A defect-traced PR can carry no code risk
   type at all, and that is a real answer rather than a failed query. Those rows are what we expect
   the coarse head to explain as process risk
-  ([EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#what-this-does-to-the-all-zero-golden-set-rows)).
+  ([EXTENDING_THE_GNN.md](../../design/EXTENDING_THE_GNN.md#what-this-does-to-the-all-zero-golden-set-rows)).
 - Disagreed PRs return to the pool once, then escalate to a human rather than looping.
 
 ---
@@ -656,7 +656,7 @@ The coarse head can, because the process features reach it and SZZ supervises it
 are two **axes**, not two stages: how much concern, and what kind of code risk. High concern with no
 risk type is a complete answer whose action is more review time, and it is what a cascade would have
 had to discard. Full argument in
-[EXTENDING_THE_GNN.md](EXTENDING_THE_GNN.md#the-two-axes).
+[EXTENDING_THE_GNN.md](../../design/EXTENDING_THE_GNN.md#the-two-axes).
 
 We do not add process risk as a fifth label, and the reason settles it: there is no ground truth for
 it. The four categories come from annotators reading follow-up issue reports, and no issue report

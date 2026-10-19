@@ -28,7 +28,7 @@ value, unchanged, covers everything that mapped with no change.
 Why bother, when changed line ranges are nearly free: `move` is the action a
 line diff cannot express. A relocated block reads as a large delete plus a large
 insert, which is the maximally wrong signal, and refactoring is the dominant
-source of noise in our SZZ labels. See docs/impl/NODE_FEATURE_DESIGN.md
+source of noise in our SZZ labels. See docs/impl/Graph/NODE_FEATURE_DESIGN.md
 section 12.2.
 """
 

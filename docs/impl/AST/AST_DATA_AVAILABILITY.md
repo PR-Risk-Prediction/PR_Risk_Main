@@ -4,7 +4,7 @@
 > one question with measured evidence, lays out the options, and ends with the choices that need to
 > be made before an implementation plan can be written.
 >
-> Design context: [EXTENDING_THE_GNN.md §5](../../EXTENDING_THE_GNN.md#5-idea-2--one-unified-graph).
+> Design context: [EXTENDING_THE_GNN.md §5](../../design/EXTENDING_THE_GNN.md#5-idea-2--one-unified-graph).
 > Everything measured below came from the live `prism_kafka_test` database and the local clones under
 > `Seniors/Prism_Backup_Final/repos/`, on 2026-09-14.
 
@@ -112,7 +112,7 @@ include everyone else's work. And 32 out of 800 sampled PRs have a commit list t
 date, because rebases and cherry-picks rewrite author dates, so "first" and "last" by date are not
 reliable either.
 
-**So: base is the merge base, after is the PR head.** [EXTENDING_THE_GNN.md §3](../../EXTENDING_THE_GNN.md)
+**So: base is the merge base, after is the PR head.** [EXTENDING_THE_GNN.md §3](../../design/EXTENDING_THE_GNN.md)
 currently says "parent commit" and "merge commit" for the two sides. That table needs correcting.
 
 ### 2.4 The thing you did not ask, which may matter more
@@ -402,7 +402,7 @@ same document, so the fix is probably a re-aggregation rather than a re-fetch. S
 
 ### Defect 2: the design doc assumes PyDriller can see PR commits, it cannot
 
-[EXTENDING_THE_GNN.md §3](../../EXTENDING_THE_GNN.md) says:
+[EXTENDING_THE_GNN.md §3](../../design/EXTENDING_THE_GNN.md) says:
 
 > Both versions of a file at a PR's boundary are available from the local clones you already have
 > under `repos/` ... PyDriller's `ModifiedFile` exposes `source_code` and `source_code_before`
@@ -708,7 +708,7 @@ Under tree-sitter the same path is
 `method_declaration > formal_parameter > type_identifier`. The recipes are still usable, but as
 patterns to re-derive rather than strings to copy.
 
-**[EXTENDING_THE_GNN §5.2](../../EXTENDING_THE_GNN.md#the-ast-node)'s worked example is in javalang
+**[EXTENDING_THE_GNN §5.2](../../design/EXTENDING_THE_GNN.md#the-ast-node)'s worked example is in javalang
 names and needs relabelling.** It says its numbers were "produced by actually parsing the code with
 `javalang`", and its node table lists `BinaryOperation`, `MemberReference`, `StatementExpression`
 and `BlockStatement`. Under tree-sitter those become `binary_expression`, `identifier`,
@@ -794,7 +794,7 @@ Three things, and only the third is decisive.
 2. **Update versus insert.** Changing a condition inside an existing `if` reads as an update to one
    node, rather than as a changed span covering the whole statement.
 3. **The `method` node needs the before side regardless.** `cyclomatic_before`, `nloc_before` and
-   every `_delta` field in [the design's method node table](../../EXTENDING_THE_GNN.md#the-method-node)
+   every `_delta` field in [the design's method node table](../../design/EXTENDING_THE_GNN.md#the-method-node)
    are computed from the before-side file. So **we are fetching both sides whether or not we run a
    tree diff.**
 
@@ -827,7 +827,7 @@ written up as one.
 
 The design already settles this and I am not reopening it, only checking it is implementable.
 
-[EXTENDING_THE_GNN.md §5.4](../../EXTENDING_THE_GNN.md#541-pruning-is-deterministic) specifies
+[EXTENDING_THE_GNN.md §5.4](../../design/EXTENDING_THE_GNN.md#541-pruning-is-deterministic) specifies
 **ancestors and descendants of changed nodes**, deliberately rejecting the reference study's Louvain
 community detection because Louvain is stochastic and would make the same PR produce different graphs
 across runs, which would contaminate the explanation stability experiments.
@@ -848,7 +848,7 @@ declaration or an import has no enclosing method, and Scala has top-level `objec
 not methods in the Java sense. Some fraction of changes will have no method ancestor and the rule
 needs a defined answer for them.
 
-**No cap.** [§5.4.2](../../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) is explicit that size
+**No cap.** [§5.4.2](../../design/EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) is explicit that size
 bounds were invented and removed, and that the plan is to measure the distribution first. The
 measurement is cheap, it needs parsing and pruning only, no training, and it should be the first
 number this work produces. The p90 of 79 files per PR and the max of 1,456 say the tail will be
@@ -858,7 +858,7 @@ dramatic.
 
 ## 11. Building the method and ast nodes
 
-The target shape, from [§5.2](../../EXTENDING_THE_GNN.md#52-the-two-new-node-types):
+The target shape, from [§5.2](../../design/EXTENDING_THE_GNN.md#52-the-two-new-node-types):
 
 | Node type | One per | Carries |
 |---|---|---|
@@ -897,7 +897,7 @@ changed flag, and how does a mask weight on that node become a line a reviewer c
 
 ### 12.1 The feature vector
 
-From [EXTENDING_THE_GNN.md §5.2](../../EXTENDING_THE_GNN.md#52-the-two-new-node-types), and it is
+From [EXTENDING_THE_GNN.md §5.2](../../design/EXTENDING_THE_GNN.md#52-the-two-new-node-types), and it is
 deliberately small:
 
 ```
@@ -958,7 +958,7 @@ after_span  : { path, start_line, end_line }  or null
 ```
 
 with the invariant that at least one is non-null. This is a correction to
-[§5.2](../../EXTENDING_THE_GNN.md#line-spans-are-stored-not-learned), which assumes one span.
+[§5.2](../../design/EXTENDING_THE_GNN.md#line-spans-are-stored-not-learned), which assumes one span.
 
 Both stay **bookkeeping, never features**. A raw line number as a model input would let it learn
 position artefacts.
@@ -1091,7 +1091,7 @@ because five of eight repositories contain no Scala at all and the one Scala-dom
 usable labels. Full numbers in [§8](#8-choosing-the-parser).
 
 **On Q2**, note that the design document said "parent commit" and "merge commit". Both were wrong and
-[EXTENDING_THE_GNN.md](../../EXTENDING_THE_GNN.md) has been corrected in place with the evidence.
+[EXTENDING_THE_GNN.md](../../design/EXTENDING_THE_GNN.md) has been corrected in place with the evidence.
 
 **On Q3**, the sequencing is the part worth keeping: build the line-range version first. It is not
 throwaway work, it is the ablation baseline that says whether the edit action earned its cost.
@@ -1121,7 +1121,7 @@ Now that Q1 to Q6 are settled, the remaining unknowns are all measurements rathe
 2. **Fetch refs for 20 Kafka PRs**, pull both sides of every changed Java file from git, and confirm
    the merge base gives a clean diff. This is the proof that the acquisition plan works end to end.
 3. **Parse those files with tree-sitter and report the node count distribution.** This is the number
-   [§5.4.3](../../EXTENDING_THE_GNN.md#543-what-we-do-instead) says must exist before any size bound is
+   [§5.4.3](../../design/EXTENDING_THE_GNN.md#543-what-we-do-instead) says must exist before any size bound is
    considered, and it is also the first evidence of whether the tail is as bad as the 1,456-file
    maximum suggests.
 4. **Re-run `prepare_prs_with_files.py` on the 2,594 empty PRs** to confirm the diagnosis in

@@ -18,7 +18,7 @@ ablation runs the other way, measuring what is lost by removing them.
 raw line number as an input lets the model learn that defects cluster around
 line 200, which is an artefact of this corpus rather than a property of code.
 
-See docs/impl/NODE_FEATURE_DESIGN.md sections 1, 3 and 4.
+See docs/impl/Graph/NODE_FEATURE_DESIGN.md sections 1, 3 and 4.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ EDIT_ACTIONS: Tuple[EditAction, ...] = (
 # kinds would swamp a 25-number node, so this is a short list chosen from what
 # the literature associates with defects: branching, exception handling, loops
 # and call density. Which kinds actually earn a slot is decision D2 in
-# docs/impl/FEATURE_INVENTORY.md, to be settled by measuring the corpus.
+# docs/impl/Feature/FEATURE_INVENTORY.md, to be settled by measuring the corpus.
 HISTOGRAM_KINDS: Dict[str, Tuple[str, ...]] = {
     "n_if": ("if_statement",),
     "n_loop": (

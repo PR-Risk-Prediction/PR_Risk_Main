@@ -36,7 +36,7 @@ nothing at all** under the current root-only readout.
 
 This matters for the planned AST work: method nodes would sit at hop 3 and syntax nodes deeper
 still, so they would be invisible regardless of their features. The fix is a readout change, not more
-layers, and it is set out in `docs/EXTENDING_THE_GNN.md` section 5.5.
+layers, and it is set out in `docs/design/EXTENDING_THE_GNN.md` section 5.5.
 
 ## Files
 
@@ -119,7 +119,7 @@ file node 7 into a path.
 
 That is fine for training, where only tensors matter. It is blocking for explanation, because a mask
 returns node indices and nothing can name them. It is about a three-line fix and it is the first item
-in the explanation work. See `docs/EXPLAINABILITY.md` section 6.
+in the explanation work. See `docs/design/EXPLAINABILITY.md` section 10.
 
 The loader also returns `None`, dropping the graph, when the file node count is zero or any node
 type's features are empty.
