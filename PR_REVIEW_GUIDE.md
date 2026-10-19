@@ -35,8 +35,10 @@ most of them exist because something went wrong the first time.
 18. [Worked example: before and after](#18-worked-example-before-and-after)
 19. [Lessons from the first test review](#19-lessons-from-the-first-test-review)
 20. [Pre-post checklist](#20-pre-post-checklist)
-21. [Appendix A: build_review.py](#appendix-a-build_reviewpy)
-22. [Appendix B: Glossary for comments](#appendix-b-glossary-for-comments)
+21. [Phase 9: Reply after fixes](#21-phase-9-reply-after-fixes)
+22. [Appendix A: build_review.py](#appendix-a-build_reviewpy)
+23. [Appendix B: Glossary for comments](#appendix-b-glossary-for-comments)
+24. [Appendix C: build_replies.py and post_replies.py](#appendix-c-build_repliespy-and-post_repliespy)
 
 ---
 
@@ -98,10 +100,13 @@ flowchart TD
     F -->|changes requested| D
     F -->|explicit yes| G["7. Post one review"]
     G --> H["8. Verify and report link"]
+    H -.->|"later, after the fixes"| I["9. Reply in each thread"]
 ```
 
-Phases 1 to 5 are safe to run without asking. Phase 7 is the only step that publishes anything, and
-it only happens after phase 6 ends with an explicit approval.
+Phases 1 to 5 are safe to run without asking. Phase 7 is the only step of the review that publishes
+anything, and it only happens after phase 6 ends with an explicit approval. Phase 9 comes later,
+once the author has fixed the findings. It publishes too, so it has its own approval step
+([section 21](#21-phase-9-reply-after-fixes)).
 
 ---
 
@@ -832,37 +837,49 @@ Give the user:
 Do not edit or delete posted comments unless the user asks. If they do, edit with
 `PATCH repos/.../pulls/comments/<comment_id>` and show the new text first.
 
+When the author has fixed the findings, answer each thread with a reply rather than editing the
+review. See [section 21](#21-phase-9-reply-after-fixes).
+
 ---
 
 ## 16. The Claude icon
 
-Every comment and the review body open with a small Claude icon so readers can tell at a glance that
-the text was machine-generated.
+Every review comment, review body, reply and summary comment opens with a small Claude icon, so
+readers can tell at a glance that the text was machine-generated. The same icon is used for all four.
 
 | Item | Value |
 |---|---|
 | File | `docs/assets/claude-icon.png` (64 by 64 PNG, shown at 16 by 16) |
-| URL used in comments | `https://github.com/PR-Risk-Prediction/PR_Risk_Main/raw/main/docs/assets/claude-icon.png` |
+| URL used in comments | `https://github.com/PR-Risk-Prediction/PR_Risk_Main/raw/f8c730d10f9da3118107fe7c4f16f046e81a6c72/docs/assets/claude-icon.png` |
 | HTML | `<img src="URL" width="16" height="16" alt="Claude">` |
+
+**Why the URL is pinned to a commit rather than `main`.** The icon was added in `f8c730d`, on the
+branch of PR #3. Until that PR merges, the file does not exist on `main`, so a URL pointing at `main`
+shows a broken image. A URL pinned to the commit that added the file works now and keeps working
+after the merge, because GitHub keeps every pull request's commits reachable, even after a squash
+merge. It also cannot change if the file on `main` is later edited or moved.
+
+**Why it shows in a private repository.** GitHub does not send `github.com` image URLs in comments
+through its image proxy. Each reader's browser fetches the icon with their own sign-in, so members of
+the organisation see it and nobody else does. Checked on 2026-09-26 with GitHub's markdown rendering
+API, which returns this `src` unchanged.
 
 It is a PNG rather than an SVG because GitHub serves raw SVG files from repositories as plain text,
 which browsers will not display as an image.
 
-**Before the first review of a session**, confirm the icon is on `main`:
+**Before the first post of a session**, confirm the file is still there at the pinned commit:
 
 ```bash
-gh api repos/PR-Risk-Prediction/PR_Risk_Main/contents/docs/assets/claude-icon.png --jq .size
+gh api "repos/PR-Risk-Prediction/PR_Risk_Main/contents/docs/assets/claude-icon.png?ref=f8c730d10f9da3118107fe7c4f16f046e81a6c72" --jq .size
 ```
 
 - A number: fine.
-- 404: the icon has not been merged yet. Tell the user, and until it exists, change `ICON` in
-  `build_review.py` to the fallback `🤖`.
+- 404: tell the user, and use the fallback `🤖` in both scripts until it is resolved.
 
-Because the repository is private, the icon loads only for signed-in members. After the first real
-review with the icon, ask the user to confirm it shows. If it shows as a broken image, there is a
-second GitHub-hosted option: drag the PNG into any GitHub comment box (without submitting), copy the
-`https://github.com/user-attachments/assets/...` link GitHub generates, and put that URL into
-`ICON_URL` in the script and in this table.
+After the first post with the icon, ask the user to confirm it shows. If members see a broken image
+even so, there is a second GitHub-hosted option: drag the PNG into any GitHub comment box (without
+submitting), copy the `https://github.com/user-attachments/assets/...` link GitHub generates, and put
+that URL into `ICON_URL` in the scripts and in this table.
 
 ---
 
@@ -885,7 +902,7 @@ graph neural network on it to predict risk.
 
 Main folders: `DataCollection/`, `SZZAnalysis/`, `Mapping/`, `FeatureExtraction/`,
 `HeterogeneousGraphBuilding/` (graph building, training and `ast_pipeline/`),
-`Multi-Label-pipeline/`, `tools/`, `docs/`. See `README.md` and `docs/PIPELINE.md` for stage order.
+`Multi-Label-pipeline/`, `tools/`, `docs/`. See `README.md` and `docs/inherited/PIPELINE.md` for stage order.
 
 ### 17.2 Where decisions and known problems live
 
@@ -1069,11 +1086,189 @@ Tick every item before asking for approval, and again before posting.
 - [ ] Mermaid diagrams use quoted labels and are also explained in text.
 - [ ] No secrets, `.env` content, tokens or personal emails anywhere.
 - [ ] `review.md` has every section from section 10, including files with nothing serious.
-- [ ] Icon exists on `main`, or the script uses the 🤖 fallback.
+- [ ] Icon found at its pinned commit (section 16), or the script uses the 🤖 fallback.
 - [ ] `build_review.py` prints "All checks passed."
 - [ ] User has read `preview.md` and explicitly said to post.
 - [ ] Head SHA re-checked just before posting.
 - [ ] After posting: comment count, lines, `outdated=false` and alert rendering verified.
+
+---
+
+## 21. Phase 9: Reply after fixes
+
+After a review is posted, the author fixes what holds up and pushes the fixes. This phase answers
+each review thread with what happened to it. It usually runs later, often in a different session, and
+it publishes, so it has its own approval step.
+
+### 21.1 When to reply, and where
+
+| Situation | What to post |
+|---|---|
+| A thread's finding was fixed, fixed differently, deferred, or turned out not to hold | One reply in that thread |
+| Something that belongs to no single thread: the overall outcome, severities the review lacked, fixes outside the review, what happened to numbers in the PR | One summary comment on the PR |
+| A thread needs nothing said | Nothing. Do not reply only to acknowledge |
+
+Reply; never edit the original comment. What the review said and what turned out to be true both
+belong in the history.
+
+### 21.2 Rules
+
+| # | Rule | Why |
+|---|---|---|
+| 1 | **Get approval of the exact final text before posting**, as in section 13. | Replies go out under the user's own account too. |
+| 2 | **Push the fix commit before posting**, and cite it as a bare short SHA such as `269239e` written without backticks in the reply. | GitHub turns a SHA into a link only when the commit is on the PR, and never inside backticks. |
+| 3 | **Say plainly where the original comment was wrong for this project**, overstated its impact, or proposed a fix that was not used. Use a **Correction to the comment above** block. | Teammates read the thread top to bottom. A silent change of course looks like the review was ignored. |
+| 4 | **Keep the finding's severity.** If the reply changes it, say so and give the reason. | The colour a reader sees should be explained. |
+| 5 | **Name the evidence for every claim about the fix**: a test, or what was run. | Same as rule 4 in section 1. |
+| 6 | **Language rules from section 8.4 apply.** No em-dashes or en-dashes. | Team preference. The build script rejects them. |
+
+### 21.3 Outcome labels
+
+The header line of each reply ends with one of these. The build script adds it from the `status`
+field.
+
+| `status` | Label | Use when |
+|---|---|---|
+| `fixed` | ✅ Fixed in `<sha>` | The problem is fixed as the comment suggested. |
+| `partly` | ✅ Fixed in `<sha>`, one part not followed | Fixed, but part of the suggestion was deliberately not used. The reply says which part and why. |
+| `differently` | ✅ Fixed differently in `<sha>` | The problem is fixed, but not with the suggested fix. |
+| `deferred` | 📌 Recorded as KNOWN_ISSUES #N | Agreed but not fixed yet. There is a numbered entry saying when it must be done. |
+| `not-fixed` | ❌ Not fixed | The finding does not hold for this project. The reply shows why. |
+| `question` | ❓ Question | The author needs something clarified before deciding. |
+
+### 21.4 Structure of a reply
+
+| Part | Required | Content |
+|---|---|---|
+| Header line | added by script | Icon, "Claude review", "reply", the finding's severity emoji and label, the outcome label |
+| Alert box | yes | The colour of the finding's severity, as in section 7. One bold sentence with the outcome, readable on its own. |
+| **What changed** | yes, unless not fixed | The fix in plain words. Bullets if there is more than one change. |
+| **Correction to the comment above** | when rule 3 applies | What the comment got wrong or overstated, with the number or the design reason. |
+| **Example** | strongly recommended | A table: the input, before the fix, after the fix. |
+| **How this was checked** | yes | Collapsed in `<details>`. The test names, and whether they fail on the previous code. |
+| **Terms used** | when needed | As in section 8. |
+
+Replies are usually shorter than the comments they answer. The reader has just read the finding, so
+the reply does not need to explain the problem again.
+
+````markdown
+> [!WARNING]
+> **Fixed. One bold sentence saying what the outcome is.**
+
+**What changed**
+
+- First change.
+- Second change.
+
+**Correction to the comment above**
+
+What the comment got wrong for this project, and why.
+
+**Example**
+
+| Input | Before the fix | After the fix |
+|---|---|---|
+| The smallest edit that shows it | What happened | What happens now |
+
+<details>
+<summary>How this was checked</summary>
+
+Test `test_module.TestClass`. It fails on the previous code and passes now.
+
+</details>
+````
+
+### 21.5 The summary comment
+
+One comment on the PR, posted after the replies. It carries:
+
+1. **A table of every thread** in severity order: number, severity, `file:line`, outcome. This is
+   where a review that showed no severity gets it. Number the threads in the order they appear in
+   the review and say so, since GitHub shows no numbers.
+2. **Where the review was not followed as written**, one line each.
+3. **Anything fixed or recorded in the same commit** that was not in the review.
+4. **What the fixes mean for numbers or documents in the PR**, for example measurements that are now
+   provisional.
+
+### 21.6 Workflow
+
+The same shape as phases 4 to 8.
+
+1. **Find the thread ids.**
+
+   ```bash
+   gh api repos/PR-Risk-Prediction/PR_Risk_Main/pulls/<N>/comments --paginate \
+     --jq '.[] | select(.pull_request_review_id == <REVIEW_ID>) | "\(.id) \(.path):\(.line)"'
+   ```
+
+2. **Draft as files** in `temp/reviews/pr-<N>/replies/NN-name.md`, one per thread, and the summary
+   in `temp/reviews/pr-<N>/summary.md`. A reply file has a small header, a line with three dashes,
+   then the body:
+
+   ```text
+   comment_id: 4110424022
+   severity: critical
+   status: fixed
+   ---
+   > [!CAUTION]
+   > **Fixed. ...**
+   ```
+
+   A `deferred` reply also needs `issue: 29`, the KNOWN_ISSUES number.
+
+3. **Build and check** with `build_replies.py` from Appendix C. It checks that every id belongs to
+   the review being answered, that no thread gets two replies, that each body opens with the alert
+   matching its severity, and that there are no dashes or carriage returns. It writes
+   `replies.json` and `preview.md`.
+4. **Get approval**, as in section 13: the summary table, the path to `preview.md`, and the posting
+   plan, meaning push first, how many replies, and whether the summary is included.
+5. **Push, then post** with `post_replies.py` from Appendix C.
+6. **Verify**, as in 21.7.
+
+**Posting replies is not atomic.** A review goes out in one call, but each reply is its own call and
+its own notification. If one fails, the ones before it are already public. `post_replies.py` writes
+every success to `posted.json` straight away and skips those ids on the next run, so a failure is
+fixed and resumed, never posted twice.
+
+### 21.7 Verify
+
+```bash
+gh api repos/PR-Risk-Prediction/PR_Risk_Main/pulls/<N>/comments --paginate \
+  -H "Accept: application/vnd.github.html+json" \
+  --jq '[.[] | select(.in_reply_to_id != null and (.body_html | test("Claude review")))]
+        | {replies: length,
+           threads: ([.[].in_reply_to_id] | unique | length),
+           alerts: ([.[].body_html | test("markdown-alert")] | all),
+           sha_linked: ([.[] | select(.body_html | test("Fixed in|Fixed differently"))
+                         | .body_html | test("commit/<sha>")] | all)}'
+```
+
+`replies` and `threads` must both equal the number posted. `alerts` and `sha_linked` must be `true`.
+If `sha_linked` is `false`, the commit was not pushed, or the SHA was written inside backticks.
+
+### 21.8 Lessons from the first follow-up
+
+The first follow-up (PR #3, 2026-09-26) answered the 15 threads of the first test review.
+
+| What happened | Rule now |
+|---|---|
+| The guide had no reply format, so one was improvised. | This section. |
+| Two review comments recommended a change that was wrong for this project. One called intended behaviour a bug; one missed that a flag was already a model feature. | Replies say so in a Correction block (rule 3). When reviewing, check a claim against the design documents, not only against the code's behaviour. |
+| Several comments overstated their impact: a bug that could not affect the one project being trained on, and a size limit that 8 of 6,149 files reach. | Corrections carry the measured number. |
+| The replies cite the fix commit, which only becomes a link once the commit is on the PR. | Push first (rule 2). |
+| Replies are separate calls, not one atomic post. | `posted.json` and resume (21.6). |
+| The first replies used the 🤖 fallback because the icon was not on `main`. | The icon URL is pinned to the commit that added it (section 16). |
+
+### 21.9 Reply checklist
+
+- [ ] The fix commit is pushed and is the PR head.
+- [ ] One reply file per thread that needs one, with `comment_id`, `severity` and `status`.
+- [ ] Every Correction block names what was wrong and gives the number or the design reason.
+- [ ] Every claim about a fix names its test or what was run.
+- [ ] The summary numbers the threads in review order and says so.
+- [ ] `build_replies.py` prints "All checks passed."
+- [ ] The user has read `preview.md` and explicitly said to post.
+- [ ] After posting: reply and thread counts match, alerts rendered, SHA linked.
 
 ---
 
@@ -1117,11 +1312,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Pinned to the commit that added the icon. See section 16 for why not main.
 ICON_URL = (
-    "https://github.com/PR-Risk-Prediction/PR_Risk_Main/raw/main/docs/assets/claude-icon.png"
+    "https://github.com/PR-Risk-Prediction/PR_Risk_Main/raw/"
+    "f8c730d10f9da3118107fe7c4f16f046e81a6c72/docs/assets/claude-icon.png"
 )
 ICON = f'<img src="{ICON_URL}" width="16" height="16" alt="Claude">'
-# Fallback while the icon is not on main:
+# Fallback if the file cannot be found at that commit:
 # ICON = "\U0001F916"
 
 # severity key -> (emoji, label, GitHub alert type)
@@ -1320,3 +1517,306 @@ Copy these definitions into a comment's **Terms used** section when you use the 
 | NLOC | Lines of code in a method, not counting blank lines and comments. |
 | `lru_cache` | A Python decorator that remembers function results. On a method it also remembers `self`, which keeps the object alive. |
 | HTTP 422 | GitHub's "cannot process this" error. For reviews it usually means a comment points at a line not in the diff. |
+
+---
+
+## Appendix C: build_replies.py and post_replies.py
+
+Copy both to `temp/reviews/`. They need only the Python standard library and `gh` (logged in, with
+`repo` scope). `build_replies.py` never posts. `post_replies.py` posts only what `build_replies.py`
+wrote, and only after the user has approved it.
+
+### build_replies.py
+
+```python
+"""
+Build and check replies to a posted review, from a folder of draft files.
+
+This script never posts anything. It writes replies.json (what gets posted) and
+preview.md (the same text, for the human to read before approving).
+
+Folder layout:
+    summary.md                 the summary comment, without header or disclaimer (optional)
+    replies/NN-name.md         one file per thread being answered
+
+Each reply file starts with a small header, then a line with three dashes, then
+the markdown body:
+    comment_id: 4110424022     the review comment being answered
+    severity: critical         the finding's severity
+    status: fixed              fixed, partly, differently, deferred, not-fixed, question
+    issue: 29                  only with status deferred: the KNOWN_ISSUES number
+    ---
+    > [!CAUTION]
+    > **One-sentence outcome.**
+    ...
+
+Usage:
+    python build_replies.py <draft-folder> --pr <number> --review-id <id> --sha <fix commit>
+"""
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = "PR-Risk-Prediction/PR_Risk_Main"
+# Pinned to the commit that added the icon. See section 16.
+ICON_URL = (
+    "https://github.com/PR-Risk-Prediction/PR_Risk_Main/raw/"
+    "f8c730d10f9da3118107fe7c4f16f046e81a6c72/docs/assets/claude-icon.png"
+)
+ICON = f'<img src="{ICON_URL}" width="16" height="16" alt="Claude">'
+
+SEVERITY = {
+    "critical": ("\U0001F534", "Critical", "CAUTION"),
+    "high": ("\U0001F7E0", "High", "WARNING"),
+    "medium": ("\U0001F7E3", "Medium", "IMPORTANT"),
+    "low": ("\U0001F535", "Low", "NOTE"),
+    "suggestion": ("\U0001F7E2", "Suggestion", "TIP"),
+}
+STATUSES = ("fixed", "partly", "differently", "deferred", "not-fixed", "question")
+DISCLAIMER = (
+    "The replies in this follow-up were generated by Claude Code. "
+    "I read each one before posting it."
+)
+FORBIDDEN = {"\u2014": "em-dash", "\u2013": "en-dash", "\r": "carriage return"}
+MAX_BODY = 60000
+
+
+def gh_path():
+    found = shutil.which("gh")
+    if found:
+        return found
+    fallback = Path(r"C:\Program Files\GitHub CLI\gh.exe")
+    if fallback.exists():
+        return str(fallback)
+    sys.exit("gh not found. Install it and run `gh auth login`.")
+
+
+def review_comment_ids(pr, review_id):
+    out = subprocess.run(
+        [gh_path(), "api", f"repos/{REPO}/pulls/{pr}/comments", "--paginate",
+         "--jq", f".[] | select(.pull_request_review_id == {review_id}) | .id"],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    ).stdout
+    return {int(x) for x in out.split()}
+
+
+def outcome(status, sha, issue):
+    return {
+        "fixed": f"\u2705 Fixed in {sha}",
+        "partly": f"\u2705 Fixed in {sha}, one part not followed",
+        "differently": f"\u2705 Fixed differently in {sha}",
+        "deferred": f"\U0001F4CC Recorded as KNOWN_ISSUES #{issue}",
+        "not-fixed": "\u274C Not fixed",
+        "question": "\u2753 Question",
+    }[status]
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("folder")
+    ap.add_argument("--pr", required=True, type=int)
+    ap.add_argument("--review-id", required=True, type=int)
+    ap.add_argument("--sha", required=True, help="short SHA of the pushed fix commit")
+    args = ap.parse_args()
+
+    folder = Path(args.folder)
+    valid_ids = review_comment_ids(args.pr, args.review_id)
+    errors, replies, rows, preview, seen = [], [], [], [], set()
+
+    for file in sorted((folder / "replies").glob("*.md")):
+        text = file.read_text(encoding="utf-8")
+        if "\n---\n" not in text:
+            errors.append(f"{file.name}: missing the '---' line after the header")
+            continue
+        header, body = text.split("\n---\n", 1)
+        meta = {}
+        for row in header.splitlines():
+            if row.strip():
+                key, _, value = row.partition(":")
+                meta[key.strip()] = value.strip()
+
+        missing = [k for k in ("comment_id", "severity", "status") if not meta.get(k)]
+        if missing:
+            errors.append(f"{file.name}: missing {missing}")
+            continue
+        cid = int(meta["comment_id"])
+        severity, status = meta["severity"], meta["status"]
+        if cid not in valid_ids:
+            errors.append(f"{file.name}: {cid} is not a comment of review {args.review_id}")
+        if cid in seen:
+            errors.append(f"{file.name}: a second reply to {cid}")
+        seen.add(cid)
+        if severity not in SEVERITY:
+            errors.append(f"{file.name}: severity must be one of {sorted(SEVERITY)}")
+            continue
+        if status not in STATUSES:
+            errors.append(f"{file.name}: status must be one of {list(STATUSES)}")
+            continue
+        if status == "deferred" and not meta.get("issue"):
+            errors.append(f"{file.name}: a deferred reply needs 'issue: <KNOWN_ISSUES number>'")
+            continue
+
+        emoji, label, alert = SEVERITY[severity]
+        first = next((r for r in body.splitlines() if r.strip()), "")
+        if first.strip() != f"> [!{alert}]":
+            errors.append(f"{file.name}: body must open with '> [!{alert}]' for {label}")
+
+        label_text = outcome(status, args.sha, meta.get("issue"))
+        full = (
+            f"{ICON} **Claude review** \u00b7 reply \u00b7 {emoji} **{label}** \u00b7 "
+            f"{label_text}\n\n{body.strip()}\n"
+        )
+        replies.append({"comment_id": cid, "file": file.name, "body": full})
+        rows.append(f"| {len(rows) + 1} | {file.stem} | {emoji} {label} | {label_text} |")
+        preview.append(f"## {file.stem}\n\n{full}")
+
+    summary_body = None
+    summary_file = folder / "summary.md"
+    if summary_file.exists():
+        summary_body = (
+            f"{ICON} **Claude Code review** \u00b7 PR #{args.pr} \u00b7 follow-up \u00b7 "
+            f"fixes in {args.sha}\n\n> {DISCLAIMER}\n\n"
+            + summary_file.read_text(encoding="utf-8").strip() + "\n"
+        )
+
+    for name, text in [("summary", summary_body or "")] + [
+        (r["file"], r["body"]) for r in replies
+    ]:
+        for char, label in FORBIDDEN.items():
+            if char in text:
+                errors.append(f"{name}: contains an {label}")
+        if len(text) > MAX_BODY:
+            errors.append(f"{name}: {len(text)} characters, over {MAX_BODY}")
+
+    (folder / "replies.json").write_text(
+        json.dumps({"pr": args.pr, "summary": summary_body, "replies": replies},
+                   ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (folder / "preview.md").write_text(
+        ("# Summary comment\n\n" + summary_body + "\n---\n\n" if summary_body else "")
+        + "# Replies\n\n" + "\n---\n\n".join(preview),
+        encoding="utf-8",
+    )
+
+    print("| # | Reply | Severity | Outcome |\n|---|---|---|---|")
+    print("\n".join(rows))
+    unanswered = len(valid_ids - seen)
+    print(f"\n{len(replies)} replies, {unanswered} threads without one, "
+          f"summary {'included' if summary_body else 'not included'}.")
+    print(f"Wrote replies.json and preview.md in {folder}")
+    if errors:
+        print("\nPROBLEMS (fix all before posting):")
+        for e in errors:
+            print(f"  - {e}")
+        sys.exit(1)
+    print("All checks passed.")
+
+
+if __name__ == "__main__":
+    main()
+```
+
+### post_replies.py
+
+```python
+"""
+Post the replies.json written by build_replies.py: one reply per thread, then
+the summary comment.
+
+Replies are separate API calls, so posting is not atomic. Every success is
+written to posted.json at once, and anything already in posted.json is skipped,
+so after a failure the run is fixed and started again without posting twice.
+
+Usage:
+    python post_replies.py <draft-folder> [--no-summary]
+"""
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = "PR-Risk-Prediction/PR_Risk_Main"
+
+
+def gh_path():
+    found = shutil.which("gh")
+    if found:
+        return found
+    fallback = Path(r"C:\Program Files\GitHub CLI\gh.exe")
+    if fallback.exists():
+        return str(fallback)
+    sys.exit("gh not found. Install it and run `gh auth login`.")
+
+
+def post(endpoint, body):
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
+        json.dump({"body": body}, f, ensure_ascii=False)
+        path = f.name
+    try:
+        result = subprocess.run(
+            [gh_path(), "api", "--method", "POST", endpoint, "--input", path,
+             "--jq", "{id: .id, url: .html_url, reply_to: .in_reply_to_id}"],
+            capture_output=True, text=True, encoding="utf-8",
+        )
+    finally:
+        Path(path).unlink(missing_ok=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip() or result.stdout.strip())
+    return json.loads(result.stdout)
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("folder")
+    ap.add_argument("--no-summary", action="store_true")
+    args = ap.parse_args()
+
+    folder = Path(args.folder)
+    payload = json.loads((folder / "replies.json").read_text(encoding="utf-8"))
+    pr = payload["pr"]
+    log_file = folder / "posted.json"
+    posted = json.loads(log_file.read_text(encoding="utf-8")) if log_file.exists() else []
+    done = {entry["answers"] for entry in posted}
+
+    def record(answers, out):
+        posted.append({"answers": answers, **out})
+        log_file.write_text(json.dumps(posted, indent=2), encoding="utf-8")
+
+    for reply in payload["replies"]:
+        if reply["comment_id"] in done:
+            print(f"skip {reply['file']}: already posted")
+            continue
+        try:
+            out = post(f"repos/{REPO}/pulls/{pr}/comments/{reply['comment_id']}/replies",
+                       reply["body"])
+        except RuntimeError as exc:
+            sys.exit(f"FAILED on {reply['file']}: {exc}\nFix it and run again; "
+                     f"the {len(posted)} already posted will be skipped.")
+        record(reply["comment_id"], out)
+        print(f"ok   {reply['file']:32s} reply {out['id']} to {out['reply_to']}")
+
+    if payload.get("summary") and not args.no_summary and "summary" not in done:
+        try:
+            out = post(f"repos/{REPO}/issues/{pr}/comments", payload["summary"])
+        except RuntimeError as exc:
+            sys.exit(f"FAILED on the summary: {exc}")
+        record("summary", out)
+        print(f"ok   summary {out['url']}")
+
+    print(f"\n{len(posted)} comments posted in total. Log in {log_file}")
+
+
+if __name__ == "__main__":
+    main()
+```
