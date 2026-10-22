@@ -234,6 +234,7 @@ szz_unleashed/
 graphs/
 checkpoints/
 artifacts/
+temp/
 tuning_results/
 visualizations/
 dataset_cache*.pkl
