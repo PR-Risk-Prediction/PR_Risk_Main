@@ -354,7 +354,9 @@ def build_heterogeneous_graph_bottom_up(
     
     ml_features_collection = db[ml_collection]
     prs_with_files_collection = db[files_collection]
-    author_index_collection = db[author_index_collection_name]
+    # The author index is a derived cache; PRISM_WORK_DB keeps it out of the source database.
+    work_db_name = os.getenv("PRISM_WORK_DB")
+    author_index_collection = (client[work_db_name] if work_db_name else db)[author_index_collection_name]
     prs_source_collection = db[prs_source_collection_name]
     ml_id_email_collection = db['ML_Features_id_email']
     
@@ -818,6 +820,12 @@ def build_heterogeneous_graph_bottom_up(
     file_patches: List[str] = []
     file_names: List[str] = []
     author_identifiers: List[str] = []
+    # Which PR subgraph each node came from (0 = the target PR, 1.. = related PRs), so that
+    # explanations can tell the target's own commits, files and authors from its context.
+    commit_owner: List[int] = []
+    file_owner: List[int] = []
+    author_owner: List[int] = []
+    author_is_pr_author: List[int] = []
 
     file_to_commit_src: List[int] = []
     file_to_commit_dst: List[int] = []
@@ -856,6 +864,7 @@ def build_heterogeneous_graph_bottom_up(
                 pr_created_at=curr_features.get('pr_created_at') or curr_raw.get('createdAt')
             )
             commit_node_features.append(commit_features)
+            commit_owner.append(pr_idx)
             commit_to_pr_src.append(commit_offset + i)
             commit_to_pr_dst.append(pr_idx)
 
@@ -864,11 +873,14 @@ def build_heterogeneous_graph_bottom_up(
             file_node_features.append(file_features)
             file_patches.append(file_data.get('patch', ''))
             file_names.append(file_data.get('filename', file_data.get('path', '')))
+            file_owner.append(pr_idx)
 
         for author in curr_authors:
             author_features = author_encoder.encode(author)
             author_node_features.append(author_features)
             author_identifiers.append(author.get('identifier', ''))
+            author_owner.append(pr_idx)
+            author_is_pr_author.append(int(bool(author.get('is_pr_author', False))))
 
         for local_commit_idx, local_author_idx in curr_commit_to_author.items():
             author_to_commit_src.append(author_offset + int(local_author_idx))
@@ -964,18 +976,22 @@ def build_heterogeneous_graph_bottom_up(
         },
         'commit': {
             'x': np.array(commit_node_features, dtype=np.float32) if commit_node_features else np.array([]),
-            'num_nodes': len(commit_node_features)
+            'num_nodes': len(commit_node_features),
+            'owner_pr': commit_owner
         },
         'file': {
             'x': np.array(file_node_features, dtype=np.float32) if file_node_features else np.array([]),
             'num_nodes': len(file_node_features),
             'patch': file_patches,
-            'filenames': file_names
+            'filenames': file_names,
+            'owner_pr': file_owner
         },
         'author': {
             'x': np.array(author_node_features, dtype=np.float32) if author_node_features else np.array([]),
             'num_nodes': len(author_node_features),
-            'identifiers': author_identifiers
+            'identifiers': author_identifiers,
+            'owner_pr': author_owner,
+            'is_pr_author': author_is_pr_author
         },
         
         # BOTTOM-UP EDGES + REVERSE RELATIONS

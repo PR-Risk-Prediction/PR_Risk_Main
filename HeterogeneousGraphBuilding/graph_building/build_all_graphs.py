@@ -180,12 +180,16 @@ def _build_single_pr_worker(args_tuple):
     try:
         # Create new MongoDB connection for this process
         client = MongoClient(config['mongo_uri'])
-        db = client[config['db_name']]
+        db = client[config.get('work_db_name') or config['db_name']]
         graph_collection = db[config['graph_collection_name']]
+        save_to_mongo = config.get('save_to_mongo', True)
         
         # Check if graph already exists
         if config['skip_if_exists']:
-            existing = graph_collection.find_one({'pr_number': pr_number})
+            if save_to_mongo:
+                existing = graph_collection.find_one({'pr_number': pr_number})
+            else:
+                existing = (Path(config['output_dir']) / f"PR_{pr_number}.pkl").exists()
             if existing:
                 result['skipped'] = True
                 client.close()
@@ -223,11 +227,12 @@ def _build_single_pr_worker(args_tuple):
 
         # Store in MongoDB
         try:
-            graph_collection.update_one(
-                {'pr_number': pr_number},
-                {'$set': mongo_graph},
-                upsert=True
-            )
+            if save_to_mongo:
+                graph_collection.update_one(
+                    {'pr_number': pr_number},
+                    {'$set': mongo_graph},
+                    upsert=True
+                )
         except Exception as e:
             if _is_mongo_document_too_large_error(e):
                 logger.warning("PR #%s exceeds MongoDB doc size; using disk+stub fallback.", pr_number)
@@ -284,9 +289,17 @@ class GraphBuilder:
         batch_size: int = 100,
         use_embeddings: bool = False,
         n_similar_prs: int = 0,
-        similar_pr_mode: str = "cosine"
+        similar_pr_mode: str = "cosine",
+        save_to_mongo: bool = True,
+        work_db_name: Optional[str] = None,
+        pr_list: Optional[List[int]] = None
     ):
         self.db_name = db_name
+        # Graphs and the author index cache go to work_db_name when it is given, so that the
+        # source database is only read. pr_list restricts the build to those PRs.
+        self.save_to_mongo = save_to_mongo
+        self.work_db_name = work_db_name
+        self.pr_list = pr_list
         self.repo_owner = repo_owner
         self.repo_name = repo_name
         self.mongo_uri = mongo_uri
@@ -324,10 +337,11 @@ class GraphBuilder:
         self.ml_collection = self.db[ml_collection]
         self.files_collection = self.db[files_collection]
         self.graph_collection_name = graph_collection
-        self.graph_collection = self.db[graph_collection]
+        self.graph_collection = self.client[work_db_name or db_name][graph_collection]
         
         # Create indexes for efficient querying
-        self._create_indexes()
+        if self.save_to_mongo:
+            self._create_indexes()
         
         # Statistics
         self.stats = {
@@ -392,7 +406,10 @@ class GraphBuilder:
         try:
             # Check if graph already exists (only if skip_if_exists is True)
             if skip_if_exists:
-                existing = self.graph_collection.find_one({'pr_number': pr_number})
+                if self.save_to_mongo:
+                    existing = self.graph_collection.find_one({'pr_number': pr_number})
+                else:
+                    existing = (self.output_dir / f"PR_{pr_number}.pkl").exists()
                 if existing:
                     logger.debug(f"Graph for PR #{pr_number} already exists, skipping...")
                     self.stats['skipped'] += 1
@@ -428,11 +445,12 @@ class GraphBuilder:
                 output_path = self.output_dir / f"PR_{pr_number}.pkl"
 
             try:
-                self.graph_collection.update_one(
-                    {'pr_number': pr_number},
-                    {'$set': mongo_graph},
-                    upsert=True
-                )
+                if self.save_to_mongo:
+                    self.graph_collection.update_one(
+                        {'pr_number': pr_number},
+                        {'$set': mongo_graph},
+                        upsert=True
+                    )
             except Exception as e:
                 if _is_mongo_document_too_large_error(e):
                     logger.warning("PR #%s exceeds MongoDB doc size; using disk+stub fallback.", pr_number)
@@ -494,10 +512,12 @@ class GraphBuilder:
         query = {}
         pr_cursor = self.files_collection.find(query, {'pr_number': 1, '_id': 0})
         
-        if limit:
-            pr_cursor = pr_cursor.limit(limit)
-        
         pr_numbers = [doc['pr_number'] for doc in pr_cursor]
+        if self.pr_list is not None:
+            wanted = set(self.pr_list)
+            pr_numbers = [n for n in pr_numbers if n in wanted]
+        if limit:
+            pr_numbers = pr_numbers[:limit]
         self.stats['total_prs'] = len(pr_numbers)
         
         logger.info(f"Found {len(pr_numbers)} PRs to process")
@@ -508,8 +528,12 @@ class GraphBuilder:
         logger.info("="*70)
         
         if skip_existing:
-            existing_count = self.graph_collection.count_documents({})
-            logger.info(f"Found {existing_count} existing graphs in MongoDB")
+            if self.save_to_mongo:
+                existing_count = self.graph_collection.count_documents({})
+                logger.info(f"Found {existing_count} existing graphs in MongoDB")
+            else:
+                existing_count = len(list(self.output_dir.glob("PR_*.pkl")))
+                logger.info(f"Found {existing_count} existing graph files on disk")
         
         self.stats['start_time'] = datetime.now(timezone.utc)
         
@@ -529,7 +553,9 @@ class GraphBuilder:
             'verify_edges': self.verify_edges,
             'save_to_disk': self.save_to_disk,
             'output_dir': str(self.output_dir),
-            'skip_if_exists': skip_existing
+            'skip_if_exists': skip_existing,
+            'save_to_mongo': self.save_to_mongo,
+            'work_db_name': self.work_db_name
         }
         
         # Create argument tuples for each PR
@@ -571,10 +597,12 @@ class GraphBuilder:
         query = {}
         pr_cursor = self.files_collection.find(query, {'pr_number': 1, '_id': 0})
         
-        if limit:
-            pr_cursor = pr_cursor.limit(limit)
-        
         pr_numbers = [doc['pr_number'] for doc in pr_cursor]
+        if self.pr_list is not None:
+            wanted = set(self.pr_list)
+            pr_numbers = [n for n in pr_numbers if n in wanted]
+        if limit:
+            pr_numbers = pr_numbers[:limit]
         self.stats['total_prs'] = len(pr_numbers)
         
         logger.info(f"Found {len(pr_numbers)} PRs to process")
@@ -586,8 +614,12 @@ class GraphBuilder:
         
         # Check existing graphs
         if skip_existing:
-            existing_count = self.graph_collection.count_documents({})
-            logger.info(f"Found {existing_count} existing graphs in MongoDB")
+            if self.save_to_mongo:
+                existing_count = self.graph_collection.count_documents({})
+                logger.info(f"Found {existing_count} existing graphs in MongoDB")
+            else:
+                existing_count = len(list(self.output_dir.glob("PR_*.pkl")))
+                logger.info(f"Found {existing_count} existing graph files on disk")
         
         self.stats['start_time'] = datetime.now(timezone.utc)
         
@@ -711,6 +743,13 @@ def main():
                        help='Rebuild all graphs, overwriting existing ones')
     parser.add_argument('--batch-size', type=int, default=100,
                        help='Batch size for progress logging (default: 100)')
+    parser.add_argument('--no-save-to-mongo', action='store_false', dest='save_to_mongo', default=True,
+                       help='Do not store graphs in MongoDB; keep only the pickle files')
+    parser.add_argument('--work-db-name', type=str, default=None,
+                       help='Database for built graphs and the author index cache '
+                            '(default: --db-name). Leaves the source database untouched.')
+    parser.add_argument('--pr-list', type=str, default=None,
+                       help='CSV with a pr_number column, or one PR number per line: build only these PRs')
     parser.add_argument('--parallel', action='store_true', default=False,
                        help='Use parallel processing for faster builds')
     parser.add_argument('--workers', type=int, default=None,
@@ -721,6 +760,22 @@ def main():
     # Auto-detect worker count if parallel mode enabled
     if args.parallel and args.workers is None:
         args.workers = cpu_count()
+    
+    if args.work_db_name:
+        # Read by build_hetero_graph_bottom_up (also in worker processes) for the author index cache.
+        os.environ['PRISM_WORK_DB'] = args.work_db_name
+    
+    pr_list = None
+    if args.pr_list:
+        import csv as _csv
+        with open(args.pr_list, newline='') as f:
+            first = f.readline()
+            f.seek(0)
+            if 'pr_number' in first:
+                pr_list = [int(r['pr_number']) for r in _csv.DictReader(f)]
+            else:
+                pr_list = [int(line.strip()) for line in f if line.strip()]
+        logger.info(f"Restricting the build to {len(pr_list)} PRs from {args.pr_list}")
     
     # Create graph builder
     builder = GraphBuilder(
@@ -737,7 +792,10 @@ def main():
         batch_size=args.batch_size,
         use_embeddings=args.use_embeddings,
         n_similar_prs=args.n_similar_prs,
-        similar_pr_mode=args.similar_pr_mode
+        similar_pr_mode=args.similar_pr_mode,
+        save_to_mongo=args.save_to_mongo,
+        work_db_name=args.work_db_name,
+        pr_list=pr_list
     )
     
     try:
