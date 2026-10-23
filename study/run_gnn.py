@@ -1,0 +1,139 @@
+"""
+S1 and RQ1 (a, b): train the inherited GNN on the frozen split, for each setting and seed.
+
+Two configurations of the inherited model (design Section 3.3):
+
+    A  the default build: 41 numbers, no text or code embeddings, no sibling PRs
+    B  as the previous team reported it: CodeBERT embeddings on PR, commit and file, plus one sibling
+       PR chosen by author overlap
+
+Settings remove feature groups (graph_training/feature_groups.py) before training:
+
+    A: full, no_author_history, no_size, size_only, author_history_only,
+       no_process, process_only                                           (7 x 5 seeds = 35 runs)
+    B: full, no_embeddings, no_siblings                                     (3 x 5 seeds = 15 runs)
+
+Every run calls graph_training/train_gnn.py in its own process with the frozen split, train-only
+normalisation, early stopping and one seed, and writes to study/outputs/gnn/<config>/<setting>/seed<N>/
+(best_model.pt, normalisation.json, predictions.csv, run.json, train.log). A run whose run.json exists
+is skipped, so the script can be stopped and started again.
+
+    python study/run_gnn.py --config A
+    python study/run_gnn.py --config A --settings full --seeds 42      # one run
+    python study/run_gnn.py --config B --graph-dir /path/to/kafka_B
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from common import GRAPHS, OUTPUTS, SEEDS, SPLIT_ROOT, TRAINING
+
+SETTINGS = {
+    "A": {
+        "full": [],
+        "no_author_history": ["--drop_groups", "author_history"],
+        "no_size": ["--drop_groups", "size"],
+        "size_only": ["--keep_groups", "size"],
+        "author_history_only": ["--keep_groups", "author_history"],
+        # All process inputs at once (author history, assembly and timing, PR text, bug-fix intent),
+        # so that "process" is not reduced to the author.
+        "no_process": ["--drop_groups", "process"],
+        "process_only": ["--keep_groups", "process"],
+    },
+    "B": {
+        "full": [],
+        "no_embeddings": ["--drop_groups", "embeddings"],
+        "no_siblings": ["--drop_groups", "siblings"],
+    },
+}
+
+
+def setting_args(name: str) -> list:
+    """Named settings above, or drop:<group> / keep:<group> for any other group."""
+    for table in SETTINGS.values():
+        if name in table:
+            return table[name]
+    if name.startswith(("drop:", "keep:")):
+        kind, group = name.split(":", 1)
+        return [f"--{kind}_groups", group]
+    raise SystemExit(f"Unknown setting {name}. Use one of {sorted({s for t in SETTINGS.values() for s in t})} "
+                     "or drop:<group> / keep:<group>.")
+
+
+def parse_seeds(text: str) -> list:
+    if "-" in text:
+        lo, hi = text.split("-")
+        return list(range(int(lo), int(hi) + 1))
+    return [int(s) for s in text.split(",")]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--config", choices=["A", "B"], required=True)
+    parser.add_argument("--graph-dir", type=Path, default=None,
+                        help="graph pickles (default study/graphs/kafka_<config>)")
+    parser.add_argument("--settings", default=None, help="comma-separated (default: all for the config)")
+    parser.add_argument("--seeds", default=f"{SEEDS[0]}-{SEEDS[-1]}")
+    parser.add_argument("--epochs", type=int, default=None, help="override model_config.EPOCHS (smoke tests)")
+    parser.add_argument("--num-workers", type=int, default=0,
+                        help="DataLoader workers; 0 is fastest for these small in-memory graphs")
+    parser.add_argument("--no-cuda", action="store_true")
+    parser.add_argument("--out", type=Path, default=OUTPUTS / "gnn")
+    parser.add_argument("--dry-run", action="store_true", help="print the commands only")
+    args = parser.parse_args()
+
+    graph_dir = (args.graph_dir or GRAPHS / f"kafka_{args.config}").resolve()
+    if not args.dry_run and not any(graph_dir.glob("PR_*.pkl")):
+        raise SystemExit(f"No PR_*.pkl in {graph_dir}. Build the graphs first (study/README.md).")
+    settings = args.settings.split(",") if args.settings else list(SETTINGS[args.config])
+    seeds = parse_seeds(args.seeds)
+    # One loaded-dataset cache per configuration, beside the runs that use it.
+    cache = (args.out.parent / "cache" / f"kafka_{args.config}.pkl").resolve()
+
+    planned = [(s, seed) for s in settings for seed in seeds]
+    print(f"config {args.config}: {len(settings)} settings x {len(seeds)} seeds = {len(planned)} runs; graphs {graph_dir}")
+    started = time.time()
+    failures = []
+    for i, (setting, seed) in enumerate(planned, 1):
+        out = (args.out / args.config / setting.replace(":", "_") / f"seed{seed}").resolve()
+        if (out / "run.json").is_file():
+            print(f"[{i}/{len(planned)}] {setting} seed {seed}: done already, skipped")
+            continue
+        cmd = [
+            sys.executable, str(TRAINING / "train_gnn.py"),
+            "--graph_dir", str(graph_dir),
+            "--split_strategy", "pr_csv", "--pr_split_dir", str(SPLIT_ROOT.resolve()),
+            "--normalize", "train", "--early_stopping", "--seed", str(seed),
+            "--checkpoint_dir", str(out),
+            "--dataset_cache_file", str(cache),
+            "--num_workers", str(args.num_workers),
+            *setting_args(setting),
+        ]
+        if args.epochs is not None:
+            cmd += ["--epochs", str(args.epochs)]
+        if args.no_cuda:
+            cmd.append("--no_cuda")
+        if args.dry_run:
+            print(" ".join(cmd))
+            continue
+        out.mkdir(parents=True, exist_ok=True)
+        t0 = time.time()
+        print(f"[{i}/{len(planned)}] {setting} seed {seed} ...", end="", flush=True)
+        with open(out / "train.log", "w", encoding="utf-8") as log:
+            code = subprocess.run(cmd, cwd=TRAINING, stdout=log, stderr=subprocess.STDOUT).returncode
+        if code != 0 or not (out / "run.json").is_file():
+            failures.append((setting, seed))
+            print(f" FAILED (exit {code}), see {out / 'train.log'}")
+        else:
+            print(f" {time.time() - t0:.0f}s")
+    print(f"finished in {(time.time() - started) / 60:.1f} min; failed runs: {failures or 'none'}")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
