@@ -3,7 +3,10 @@
 **What a pull request risk model relies on, and whether its explanations can reach the code that was
 actually broken**
 
-> **Status: study design for review. Nothing in it has been run yet.**
+> **Status: study design for review. Steps S0 and S3 were run on 19 October 2026, and S1, S2, S5 and
+> part of S7 by 23 October 2026.** The code for Stage 1 is in [study/](../../study/README.md), and the
+> results so far are in `study/results/Stage1_Results.xlsx`. Amended on 23 October 2026: process
+> inputs are now studied as a whole, not only through new authors ([Section 1.5](#15-amendment-of-23-october-2026)).
 > Numbers marked *measured* were taken from the local PRismBench database on 19 October 2026.
 > Everything else is a plan.
 >
@@ -71,7 +74,7 @@ bug fix changed.
 | **RQ2** Counterfactuals | What are the smallest changes that flip the current model's prediction, and could a developer actually make them? | M3 |
 | **RQ3** Reaching the damage | Do the current model's explanations point at the files the later fix changed? | M1, M4 |
 | **RQ4** Code evidence | Once the model can see the changed code, does that add anything beyond size and author history? | M1, M2 |
-| **RQ5** Explanations that reach the code | Does the extended model react to real fixes, and do its counterfactuals point at the lines the fix changed, equally for new and experienced authors? | M3, M4 |
+| **RQ5** Explanations that reach the code | Does the extended model react to real fixes, and do its counterfactuals point at the lines the fix changed, equally across process profiles such as new and experienced authors? | M3, M4 |
 
 The decisions M1 to M4 are the four parts of our methodology that the study tests. They are listed in
 [Section 1.2](#12-what-our-methodology-currently-claims).
@@ -129,17 +132,24 @@ Paraphrased, the concern was:
 > saying that the author being new is a risk, the work should find the actual damage the author did to
 > the code."
 
+New authors are the example the feedback used, not the limit of the concern. It covers every
+**process input**: anything that describes who wrote a change, how it was put together or how it is
+described, rather than what the change does. "This author's earlier PRs were often buggy", "this PR
+was assembled from many commits" and "the description is short" raise the same question as "the
+author is new".
+
 It contains two separate questions, and the study answers both.
 
 | Question | What it asks | Answered by |
 |---|---|---|
-| **Input** | Should author and history signals be inputs to the model at all? | RQ1 measures how much the current model relies on them. RQ4 tests whether code alone is enough |
-| **Explanation** | When a pull request is flagged, does the reviewer see the damage or the author? | RQ2 and RQ3 on the current model. RQ5 on the extended model, split by new and experienced authors |
+| **Input** | Should process signals (author history, how the PR was assembled, how it is described) be inputs to the model at all? | RQ1 measures how much the current model relies on them. RQ4 tests whether code alone is enough |
+| **Explanation** | When a pull request is flagged, does the reviewer see the damage or the process context? | RQ2 and RQ3 on the current model. RQ5 on the extended model, split by process profile |
 
 A useful distinction runs through the whole study:
 
-- A **risk factor** raises the odds of a problem. "This is a first contribution" is a risk factor. A
-  reviewer cannot check it or act on it, and it describes a person rather than the change.
+- A **risk factor** raises the odds of a problem. "This is a first contribution" and "this author's
+  earlier PRs were often buggy" are risk factors. A reviewer cannot check them or act on them, and
+  they describe a person or a process rather than the change.
 - A **finding** shows what is wrong and where. "A null check was removed at line 86" is a finding. A
   reviewer can check it, and it describes the change itself.
 
@@ -176,6 +186,23 @@ methodology. This protects against reading the results to suit the design we alr
 
 This document is committed to the repository before any experiment runs. The commit date then shows
 that the rules came before the results.
+
+### 1.5 Amendment of 23 October 2026
+
+After the planned RQ1 measurements had run, the team noted that the design narrowed the supervisors'
+concern twice: process inputs to author history, and author history to new authors. The concern is
+about process inputs in general (Section 1.3). The design is amended as follows. The earlier text is
+kept in the repository history.
+
+| Change | Where | Status |
+|---|---|---|
+| Two GNN and tabular settings that remove all process inputs at once, or keep only them | RQ1 (b), Section 7.3 | added after the first RQ1 results, so **exploratory** |
+| A swap of every PR-level process input, next to the author-history swap | RQ1 (c), Section 7.3 | added after the first RQ1 results, so **exploratory** |
+| Error rates by six process profiles, each read against the size-only model, in place of the first-time split alone | RQ1 (c), Section 7.3 | added after the first RQ1 results, so **exploratory** |
+| RQ5 split by process profile instead of by author experience alone | Section 11 | made before any RQ5 result, so it replaces the plan |
+
+The planned analyses are still run and reported as planned, including the first-time split and the
+decision rules in Section 14. Where an exploratory result qualifies a planned one, both are reported.
 
 ---
 
@@ -250,8 +277,13 @@ and linked Jira issues.
 | ...labelled buggy | **2,340 (53.2%)** |
 | ...labelled clean | **2,059** |
 
-The remaining 2,594 Kafka rows have no file data yet. Re-fetching them is already planned, and would
-grow the dataset by about 59%.
+The other 2,594 Kafka rows have no file data. *Measured:* they are all PRs created between 25 January
+2023 and July 2026, so the file fetch stopped around February 2023. They are left out on purpose. A PR
+is labelled clean only after two years without a bug, so the newest PRs cannot be clean yet: every
+Kafka PR created in 2025 (313) and 2026 (67) is labelled buggy. Adding them would put years in which
+only buggy PRs can exist into the test period. The study therefore uses the 4,399 PRs created from
+December 2015 to February 2023. A later fetch could add PRs up to mid-2024, the last ones with a full
+two-year watch, as a robustness check.
 
 **How the labels are defined.**
 
@@ -330,12 +362,25 @@ So the damaged lines are an approximate answer key, not a perfect one.
 | Inputs | **41 numbers**: 13 on the PR node, 8 on the author, 10 on each commit, 10 on each file |
 | Layers | two message-passing layers (GraphSAGE) |
 | How it predicts | it reads only the main PR node at the end |
-| What it cannot see | anything about what the code does |
 
-We retrain it on Kafka with five seeds, with the four inherited defects we found already fixed. The
-previous team's saved checkpoint is used only as a sanity check, because its training data and split
-are not recorded. Similar past PRs are not attached (the graph builder's default), so the author node
-is the only part of the graph that describes a person.
+The graph builder can add two things to these 41 numbers, and the previous team's report used both.
+So we study the current model in two configurations:
+
+| | **A: the builder's default** | **B: as the previous team reported it** |
+|---|---|---|
+| Text and code embeddings | none | a 768-number CodeBERT vector on each PR (title and description), each commit (message) and each file (the first 128 tokens of its patch) |
+| Similar past PRs | none | one earlier PR that shares a commit author, attached with its own commits, files and authors |
+| What it cannot see | anything about what the code does | the structure of the change: each file is one truncated text vector, with no methods or lines |
+| Used for | RQ1 to RQ3, because its inputs can be grouped, removed and swapped exactly | checking that the conclusions also hold for the model as reported, and measuring what the embeddings and the sibling PR add |
+
+We retrain both on our frozen Kafka split with five seeds each. The defects we found in the inherited
+code are fixed first: class weights now come from the training split only, a failed run can no longer
+report an earlier run's checkpoint, seeds and kernels are fixed so a run can be repeated exactly,
+inputs are normalised with statistics from the training split only, and every run saves its per-PR
+predictions. The previous team's saved checkpoint is not used. It is the embedding variant, and
+neither its training PRs nor its normalisation statistics were recorded, so it cannot be scored on our
+split without the risk that it has already seen the test PRs. In model A the author node is the only
+part of the graph that describes a person; model B adds the sibling PR.
 
 **Simple baselines (Stage 1 and 2).** Published work shows that simple models are hard to beat in
 this task. A model using only the number of added lines was competitive with deep learning approaches
@@ -384,11 +429,11 @@ The study does not invent its evaluation methods. Each part follows established 
 
 | RQ | Question | What we expect (hypothesis) | Main measure | Decision it tests |
 |---|---|---|---|---|
-| **RQ1** | What does the current model rely on? | **H1.** Mostly size and author history. Swapping only the author flips a noticeable share of predictions, mostly for first-time authors | drop in performance when a feature group is removed; flip rate under a context swap | M1, M2 |
+| **RQ1** | What does the current model rely on? | **H1.** Mostly size and author history. Swapping only the author flips a noticeable share of predictions, mostly for first-time authors. *Amended (1.5):* false flags concentrate on particular process profiles | drop in performance when a feature group is removed; flip rate under a context swap; error rates by process profile | M1, M2 |
 | **RQ2** | What are the smallest changes that flip the current model's prediction, and could a developer make them? | **H2.** Most touch author history, size or wording. Few are realistic changes to the code | success rate; what changed; share that is realisable and actionable; human rating | M3 |
 | **RQ3** | Do the current model's explanations point at the files the later fix changed? | **H3.** Barely better than "pick the largest file", and much of the explanation falls on the author and commits | hit@1, hit@3 and MRR against damaged files, versus baselines | M1, M4 |
 | **RQ4** | Once the model sees the changed code, does that add anything beyond size and author history? | **H4.** Yes: code beats a size-only model on PRs of the same size | the four-arm comparison, overall and by size | M1, M2 |
-| **RQ5** | Does the extended model react to real fixes, and do its counterfactuals point at the damaged lines, equally for new and experienced authors? | **H5.** Real fixes lower the score more than random edits do. Counterfactuals hit damaged lines more often than baselines, for both author groups | fix replay test; line-level hit rates; author-group split | M3, M4 |
+| **RQ5** | Does the extended model react to real fixes, and do its counterfactuals point at the damaged lines, equally across process profiles? | **H5.** Real fixes lower the score more than random edits do. Counterfactuals hit damaged lines more often than baselines, in every process profile | fix replay test; line-level hit rates; process-profile split | M3, M4 |
 
 ---
 
@@ -481,9 +526,23 @@ be found ([Section 6.6](#66-a-stricter-label-check) deals with that). Either way
 fitted on the training years would be set for a buggier world than the test years. So every threshold
 is chosen on the validation set, which sits next to the test period.
 
-**One extra check.** Author history must be computed only from PRs *before* the one being scored.
-Otherwise the model can learn "this author's later PRs were buggy", which it could never know in
-practice. We verify this on a sample before training.
+**One extra check: author history.** Author history must use only what was known before the PR being
+scored. Otherwise the model can learn "this author's later PRs were buggy", which it could never know
+in practice.
+
+*Measured* (on all 4,399 PRs, `study/data/author_history_check.md`): the counts do use only earlier
+PRs, and all 4,399 match a recount. But they count those earlier PRs' **final** labels, including bugs
+that were found later.
+
+| | PRs affected |
+|---|---|
+| An earlier PR is counted as buggy, but its bug was fixed only after this PR was created | **84.2%** |
+| An earlier PR is counted as clean, but its two-year watch had not ended | **85.7%** |
+
+On its own, the stored prior bug rate reaches a ROC-AUC of 0.580. A bug rate built only from labels
+known at the time reaches 0.523. So the author-history inputs carry some information from the future.
+RQ1 reports every author-history result with this caveat. The next step adds an RQ1 setting in which
+author history is recomputed from the labels known at the time.
 
 ### 6.2 Seeds
 
@@ -615,7 +674,14 @@ numbers. This gives the floors: how far each kind of signal gets on its own.
 
 *How many runs.* The tabular models train in seconds, so they run every group both ways. The GNN runs
 the five settings that answer the supervisors' question: all 41 numbers, without author history,
-without size, size only and author history only. With five seeds each, that is 25 GNN runs.
+without size, size only and author history only. With five seeds each, that is 25 GNN runs on model
+A. Model B runs three settings: all inputs, without the embeddings, and without the sibling PR. That is
+15 more runs, and shows what the previous team's two additions contribute.
+
+*Amended (Section 1.5).* Two more settings take process as a whole, on model A and on the tabular
+models: without any process input (author history, assembly and timing, text and intent together),
+and process inputs only. That is 10 more GNN runs. Removing one group at a time can miss inputs that
+stand in for each other, which this setting catches.
 
 *A limit of removing size from a graph.* The graph's shape also carries size: a PR that touches 30
 files has 30 file nodes. So "without size" in the GNN removes the size numbers, not every trace of
@@ -638,6 +704,19 @@ newcomer effect directly.
 We also report the flag rate, precision and recall for the two author groups. This answers a fairness
 question the supervisors raised indirectly: does the model flag newcomers more, and is it right to?
 
+*Amended (Section 1.5).* New authors are one process profile among several, so two further
+measurements cover the rest:
+
+- **Swap of every process input.** On every test PR, in both directions, the same donors supply every
+  PR-level process input at once: the author's history and commit count, and the PR's commit count,
+  title and description measures and bug-fix flag. Set beside the author-only swap, it shows how much
+  of a verdict rests on process inputs other than the author.
+- **Error rates by process profile.** The test PRs are split by one process input at a time:
+  first-time author, the author's prior bug rate, core contributor, commit count, description length
+  and the bug-fix flag. For each split we compare the share of clean PRs flagged (the false-positive
+  rate) and the share of buggy PRs flagged. A model whose false-positive gap is larger than the
+  size-only model's on the same split is judging the process, not the change.
+
 **(d) Node-type occlusion.** Remove all author nodes, or all commit nodes, or all file nodes, at
 prediction time, and see how far the score moves. This is descriptive only, because the model never
 saw such graphs in training.
@@ -651,22 +730,23 @@ flowchart LR
         ONLY --> D2["how far each<br/>group gets alone"]
     end
     subgraph C["(c) context swap, trained model"]
-        F["flagged test PR"] --> SW["swap only the author<br/>5 donors, same size"]
+        F["test PR"] --> SW["swap only process inputs<br/>5 donors, same size"]
         SW --> RS["score again"]
-        RS --> FR["flip rate,<br/>new vs experienced"]
+        RS --> FR["flip rate, and error<br/>rates by process profile"]
     end
 ```
 
 *Figure 5. The RQ1 measurements.*
 **How to read it:** the left box retrains the model with groups removed or kept, which shows what it
-*can* learn from. The right box keeps the trained model fixed and changes only the author, which shows
-what it *does* rely on for each prediction.
+*can* learn from. The right box keeps the trained model fixed and changes only process inputs, which
+shows what it *does* rely on for each prediction.
 
 ### 7.4 What we expect, and what it means
 
 **H1:** size and author history carry most of the signal. Removing either costs clearly more than
 removing text or file type. The context swap flips a noticeable share of flags, mostly for first-time
-authors.
+authors. *Amended (Section 1.5):* more generally, false flags concentrate on particular process
+profiles, beyond what size explains.
 
 - **If H1 holds:** the current representation cannot support code findings (supports M1). Its
   explanations will default to the author and to size, which is exactly the supervisors' concern
@@ -937,8 +1017,9 @@ Two linked questions:
 
 - **Does the model react to real fixes?** If applying the real fix barely moves the score, a
   counterfactual that says "change this" is not trustworthy.
-- **Do our counterfactuals point at the damage?** And do they do so equally for first-time and
-  experienced authors? If they do, author history is not distorting the code evidence.
+- **Do our counterfactuals point at the damage?** And do they do so equally across process profiles,
+  for example for first-time and experienced authors, or for authors with and without a recorded bug
+  history? If they do, process inputs are not distorting the code evidence.
 
 ### 11.2 Fix replay: the go or no-go test
 
@@ -967,12 +1048,14 @@ We measure hit@1, hit@3 and MRR against the damaged lines and their methods. We 
 **coverage**: the share of PRs for which each method gives any answer at all. A method that answers
 only for easy PRs should not look better than one that always answers.
 
-### 11.4 Does the author distort the code evidence?
+### 11.4 Do process inputs distort the code evidence?
 
-Fix replay and localisation are reported separately for **first-time** and **experienced** authors. If
-the model finds the damage equally well for both, author history is not getting in the way of the code
-evidence. We also measure the **context share** on replayed PRs. Where the real fix clears the flag,
-swapping the author should change little.
+Fix replay and localisation are reported separately for each **process profile** of RQ1 (c): first-time
+author, the author's prior bug rate, core contributor, commit count, description length and the
+bug-fix flag. This is amended (Section 1.5): the plan split by author experience only. If the model finds the
+damage equally well across profiles, process inputs are not getting in the way of the code evidence.
+We also measure the **context share** on replayed PRs. Where the real fix clears the flag, swapping the
+process inputs should change little.
 
 ```mermaid
 flowchart TB
@@ -995,13 +1078,13 @@ flowchart TB
     PR --> BL
     W -->|"go"| ALLOW["explanations may say<br/>what to change"]
     W -->|"no-go"| ONLY["explanations only say<br/>where the concern sits"]
-    H --> SPLITA["split: first-time vs<br/>experienced authors"]
+    H --> SPLITA["split by process profile<br/>new authors, bug history, ..."]
 ```
 
 *Figure 9. RQ5: fix replay decides what explanations may say, and localisation checks whether they
 point at the damage.*
 **How to read it:** the top box is the go or no-go test. The bottom box compares our counterfactuals
-with baselines against the damaged lines. Its results are then split by author experience.
+with baselines against the damaged lines. Its results are then split by process profile.
 
 ### 11.5 Cost
 
@@ -1011,14 +1094,15 @@ the engine is practical inside a review workflow.
 ### 11.6 What we expect, and what it means
 
 **H5:** real fixes lower the score clearly more than random edits do. Counterfactuals hit damaged
-lines more often than GNNExplainer and the baselines, and the advantage is similar for new and
-experienced authors.
+lines more often than GNNExplainer and the baselines, and the advantage is similar across process
+profiles.
 
 - **If both parts hold:** M3 and M4 are supported, and the explanation design stands.
 - **If fix replay fails:** the model does not react to what developers actually fix. Explanations are
   limited to localisation, and we report this as a key finding.
-- **If localisation is much worse for first-time authors:** author information is distorting the code
-  evidence, and the risk path must be made author-independent, as planned in the discussion paper.
+- **If localisation is much worse for any process profile** (for example first-time authors): process
+  inputs are distorting the code evidence, and the risk path must be made independent of them, as
+  planned in the discussion paper.
 
 ---
 
@@ -1036,6 +1120,7 @@ what the study does about each, following the usual four kinds [14].
 | **Internal**: is the cause what we think it is? | random variation in training and search | five seeds, fixed and recorded search seeds |
 | | bugs in recomputing features after an edit | rebuilding an unedited PR must reproduce its stored inputs and score exactly |
 | | leakage from the future | time-ordered split, and author history from earlier PRs only (6.1) |
+| | author history counts earlier PRs' final labels, including bugs found later (measured, 6.1) | caveat on every author-history result; an extra setting with history from labels known at the time |
 | **External**: does it generalise? | one main project, Kafka | Camel as a second project where possible; conclusions stated for Kafka |
 | | method and AST nodes exist for Java files only, so Kafka's Scala code is seen only through its size | report Stage 2 results separately for PRs with and without Java changes |
 | **Conclusion**: are the statistics sound? | small samples in some RQs | confidence intervals and effect sizes, no claims below 0.02 AUC |
@@ -1089,20 +1174,23 @@ flowchart TB
 ```
 
 *Figure 10. Steps and what each depends on.*
-**How to read it:** an arrow means "needs". S2 and S3 need only the database, so they can start the
-same day as S0. The Stage 2 work on the extended model (S9) can proceed in parallel with Stage 1.
+**How to read it:** an arrow means "needs". S2 and S3 need only the database and model A's graphs, so
+they can start the same day as S0. The Stage 2 work on the extended model (S9) can proceed in parallel
+with Stage 1.
 
-**First results.** S2 (tabular baselines and group ablations) needs no graphs and can give the first
-RQ1 numbers within days. S3 (damaged files) is a database query and is already prototyped. Its
-measured numbers appear in [Section 3.2](#32-ground-truth-for-the-damage).
+**First results.** S0 and S3 were run on 19 October 2026; their numbers appear in
+[Section 3.2](#32-ground-truth-for-the-damage) and [Section 6.1](#61-the-split). S2 (tabular baselines
+and group ablations) reads only model A's graphs, which build in about ten minutes, and gives the
+first RQ1 numbers within a day.
 
 **A dry run first.** Before S6 and S7 run on the full sample, they run on 20 PRs. This only checks
 that the code works end to end. Its results are thrown away and never reported, because 20 PRs are too
 few to support any claim.
 
-**Where things run.** The tabular steps (S2, S3) run on a laptop. GNN training and the searches run
-on the department GPU server. Every long run is started from a terminal by a team member, with a
-logged command line.
+**Where things run.** Steps that read the database (S0, S3 and the graph builds) run on the laptop,
+which holds the MongoDB copy. GNN training runs on the laptop GPU or on the department GPU server. The
+server has no database, so the built graphs are copied to it. Every long run is started from a
+terminal by a team member, with a logged command line. The runbook is `study/README.md`.
 
 ---
 
@@ -1122,7 +1210,7 @@ This table is the point of the study. It is fixed now, before any result is know
 | **RQ4:** code alone matches code and process | remove process inputs from the model, and report it as a finding |
 | **RQ5:** fix replay passes and localisation beats baselines | supports M3 and M4. Explanations may suggest changes |
 | **RQ5:** fix replay fails | explanations only localise. M3's "what to change" wording is withdrawn |
-| **RQ5:** localisation is much worse for first-time authors | make the risk path author-independent, as planned |
+| **RQ5:** localisation is much worse for a process profile, such as first-time authors (amended, 1.5) | make the risk path independent of process inputs, as planned |
 
 ---
 

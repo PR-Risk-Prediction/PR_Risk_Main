@@ -291,7 +291,8 @@ def fig_rq1():
     rA = d.box(520, top, 260, *ra, kind="blue", h=hh)
     rB = d.box(520, top + hh + 14, 260, *rb, kind="blue", h=hh)
     note = d.box(810, top, 174, "Runs", ["tabular models: every group, both ways",
-                                          "GNN: 5 settings, 5 seeds each, 25 runs"],
+                                          "GNN A: 5 settings, 5 seeds each, 25 runs",
+                                          "GNN B: 3 settings, 15 runs"],
                  kind="line", bullets=True, h=bb.bottom - top, valign="top", ts=TS - 1, bs=NS + 0.5)
     p1b = bb.bottom + 18
     d.panel(0, 0, 1000, p1b, "grey", "Retrain · what can the model learn from?", INK2)
