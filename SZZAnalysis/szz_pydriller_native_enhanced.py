@@ -18,6 +18,7 @@ import re
 import os
 from pymongo import MongoClient
 import datetime
+from pathlib import Path
 from config.config_loader import get_szz_regex, get_szz_list, get_mongo_connection_string, get_db_name, format_collection
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(message)s')
@@ -31,7 +32,23 @@ class PyDrillerNativeSZZEnhanced:
     This variant stores SZZ results into MongoDB with an `_enhanced` suffix.
     """
 
-    def __init__(self, repo_path: str, project_key: str):
+    # Line-based blame is undefined for these artifacts. Some older PDFs are
+    # not recognized as binary by Git/PyDriller and otherwise produce deleted
+    # line numbers outside the blame output.
+    BINARY_SUFFIXES = {
+        '.7z', '.avi', '.bin', '.bmp', '.class', '.dll', '.doc', '.docx',
+        '.exe', '.gif', '.gz', '.ico', '.jar', '.jpeg', '.jpg', '.mov',
+        '.mp3', '.mp4', '.o', '.obj', '.pdf', '.png', '.ppt', '.pptx',
+        '.pyc', '.so', '.tar', '.tif', '.tiff', '.war', '.webp', '.xls',
+        '.xlsx', '.zip',
+    }
+
+    @classmethod
+    def _supports_line_blame(cls, modification) -> bool:
+        path = modification.old_path or modification.new_path or ''
+        return Path(path).suffix.lower() not in cls.BINARY_SUFFIXES
+
+    def __init__(self, repo_path: str, project_key: str, persist: bool = True):
         """
         Initialize the PyDriller native SZZ analyzer.
 
@@ -45,6 +62,8 @@ class PyDrillerNativeSZZEnhanced:
         mongo_uri = get_mongo_connection_string('mongodb://localhost:27017/')
         resolved_db_env = get_db_name()
         try:
+            if not persist:
+                raise ConnectionError("Persistence is managed by the orchestrator")
             self.mongo_client = MongoClient(mongo_uri)
             # quick connectivity check
             self.mongo_client.server_info()
@@ -75,7 +94,8 @@ class PyDrillerNativeSZZEnhanced:
 
             logger.info(f"Connected to MongoDB at {mongo_uri}, target DB={self.mongo_db_name}")
         except Exception as e:
-            logger.warning(f"Could not connect to MongoDB ({mongo_uri}): {e}. Writes will fail.")
+            if persist:
+                logger.warning(f"Could not connect to MongoDB ({mongo_uri}): {e}. Writes will fail.")
             self.mongo_client = None
             self.mongo_db_name = resolved_db_env or 'prism_results'
 
@@ -109,6 +129,7 @@ class PyDrillerNativeSZZEnhanced:
         # for matching bug-fixing commits per user's request (left for backward
         # compatibility if callers want to use them elsewhere).
         self.extra_issue_key_patterns = [re.compile(p.replace('{PROJECT_KEY}', re.escape(self.project_key)), re.IGNORECASE) for p in get_szz_list('extra_issue_key_regexes', [])]
+        self.diagnostics = {}
 
     def find_bug_fixing_commits(self, issue_keys: Set[str]) -> Dict[str, List[Dict[str, str]]]:
         """
@@ -231,6 +252,12 @@ class PyDrillerNativeSZZEnhanced:
         # Step 1: Find bug-fixing commits
         issue_keys = set(issues_with_dates.keys())
         issue_to_commits = self.find_bug_fixing_commits(issue_keys)
+        self.fixing_links = issue_to_commits
+        self.diagnostics = {
+            'issues_with_fixes': len(issue_to_commits),
+            'errors': [],
+            'unsupported_files': [],
+        }
 
         if not issue_to_commits:
             logger.warning("No bug-fixing commits found!")
@@ -247,7 +274,7 @@ class PyDrillerNativeSZZEnhanced:
             for entry in commits:
                 commit_hash = entry.get('hash') if isinstance(entry, dict) else entry
                 all_fixing_commits.add(commit_hash)
-                commit_to_issue[commit_hash] = issue_key
+                commit_to_issue.setdefault(commit_hash, []).append(issue_key)
                 # record detection source if available
                 if isinstance(entry, dict):
                     commit_found_by[commit_hash] = entry.get('found_by', 'unknown')
@@ -266,8 +293,23 @@ class PyDrillerNativeSZZEnhanced:
                 # Get the commit object
                 fix_commit = git_repo.get_commit(fix_commit_hash)
 
-                # Use PyDriller's native SZZ: get_commits_last_modified_lines()
-                bug_introducing_commits_by_file = git_repo.get_commits_last_modified_lines(fix_commit)
+                # Analyze eligible files separately. Besides allowing binary
+                # artifacts to be excluded, this keeps one bad artifact from
+                # hiding valid results for every other file in the commit.
+                bug_introducing_commits_by_file = {}
+                for modification in fix_commit.modified_files:
+                    if not self._supports_line_blame(modification):
+                        skipped_path = modification.old_path or modification.new_path
+                        self.diagnostics['unsupported_files'].append({
+                            'commit': fix_commit_hash,
+                            'file': skipped_path,
+                        })
+                        continue
+                    file_results = git_repo.get_commits_last_modified_lines(
+                        fix_commit, modification
+                    )
+                    for file_path, hashes in file_results.items():
+                        bug_introducing_commits_by_file.setdefault(file_path, set()).update(hashes)
 
                 # Process each file and its bug-introducing commits
                 for file_path, bug_commit_hashes in bug_introducing_commits_by_file.items():
@@ -279,20 +321,22 @@ class PyDrillerNativeSZZEnhanced:
                             result = {
                                 'bug_introducing_commit': bug_commit_hash,
                                 'bug_fixing_commit': fix_commit_hash,
-                                'issue_key': commit_to_issue.get(fix_commit_hash, 'UNKNOWN'),
+                                'issue_key': commit_to_issue[fix_commit_hash][0],
+                                'issue_keys': sorted(commit_to_issue[fix_commit_hash]),
                                 'found_by': commit_found_by.get(fix_commit_hash, 'unknown'),
                                 'bug_introducing_date': bug_commit.committer_date,
                                 'bug_fixing_date': fix_commit.committer_date,
                                 'bug_introducing_author': bug_commit.author.name if bug_commit.author else None,
                                 'bug_fixing_author': fix_commit.author.name if fix_commit.author else None,
                                 'file_path': file_path,
-                                'inserted_at': datetime.datetime.utcnow(),
+                                'inserted_at': datetime.datetime.now(datetime.timezone.utc),
                                 'bug_fixing_commit_message': fix_commit.msg,
                                 'bug_introducing_commit_message': bug_commit.msg,
                             }
                             results.append(result)
                         except Exception as e:
-                            logger.debug(f"Error getting commit {bug_commit_hash[:10]}: {e}")
+                            self.diagnostics['errors'].append({'commit': bug_commit_hash, 'error': str(e)})
+                            logger.error("Error getting bug-introducing commit %s: %s", bug_commit_hash, e)
                             continue
 
                 processed += 1
@@ -300,10 +344,20 @@ class PyDrillerNativeSZZEnhanced:
                     logger.info(f"Processed {processed}/{len(all_fixing_commits)} commits, found {len(results)} bug-introducing commits")
 
             except Exception as e:
-                logger.debug(f"Error processing fix commit {fix_commit_hash[:10]}: {e}")
+                self.diagnostics['errors'].append({'commit': fix_commit_hash, 'error': str(e)})
+                logger.error("Error processing fixing commit %s: %s", fix_commit_hash, e)
                 continue
 
         logger.info(f"SZZ analysis complete. Found {len(results)} bug-introducing commits from {processed} fixing commits")
+        if self.diagnostics['errors']:
+            examples = '; '.join(
+                f"{entry['commit']}: {entry['error']}"
+                for entry in self.diagnostics['errors'][:3]
+            )
+            raise RuntimeError(
+                f"SZZ could not analyze {len(self.diagnostics['errors'])} commits; "
+                f"check repository history before labeling negatives. Errors: {examples}"
+            )
 
         # Persist results to MongoDB collection with _enhanced suffix
         if self.mongo_client and results:

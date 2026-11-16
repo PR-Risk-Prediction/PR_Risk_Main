@@ -29,6 +29,7 @@ flags, `db_name.json`, and `graph_training/model_config.py`.
 | `allow_env_overrides` | `false`. YAML wins over environment variables unless this is flipped |
 | `jira` | `base_url`, JQL query, connection string |
 | `szz` | Issue-key, version and SHA regexes. `extra_issue_key_regexes` extends matching without code changes |
+| `pr_szz` | Maximum fixing files/lines and `selection: selected` or `all`; see the SZZ comparison README for paper-specific scope |
 | `feature_extractor` | A deliberately separate regex block for linked-issue keyword features, so tuning feature extraction cannot disturb SZZ matching |
 | `mapping` | `only_merged`, `observation_period_years` (2), `validate_commit_origin`, `require_observation_for_buggy_prs` |
 | `naming` | Collection-name templates for every stage output |

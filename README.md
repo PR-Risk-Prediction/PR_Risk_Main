@@ -450,12 +450,29 @@ Also at the root:
 every downstream reader expects CSV column names, so the bug corpus matches nothing and the positive
 class comes out silently empty with no error raised.
 
+## Compare SZZ and PR-SZZ
+
+The existing command still defaults to PyDriller SZZ. To run both methods against
+the same collected corpus and continue through mapping, features and ML filtering:
+
+```powershell
+python run_pipeline.py apache kafka KAFKA repos/kafka_repo prrisk_kafka --szz-method both --skip-collection
+```
+
+Outputs are isolated in `prrisk_kafka__szz` and `prrisk_kafka__pr_szz`, with identical
+collection schemas. The raw database's existing labels/features are preserved.
+Add `--labels-only` for a faster label comparison. Use `--szz-method pr-szz` for
+PR-SZZ alone. PR metadata enrichment runs automatically and needs GitHub access.
+
+Reports and review CSVs are written to `szz_results/prrisk_kafka/comparison/`.
+See [SZZAnalysis/README.md](SZZAnalysis/README.md) for resume/force behavior,
+paper-to-code scope, comparison methodology, and downstream commands.
+
 ## Status
 
-The inherited pipeline is migrated, runnable and documented. Not yet started:
+The inherited pipeline is migrated, runnable and documented. SZZ and PR-SZZ are
+available as isolated dataset methods. Not yet started:
 
-- **PR-SZZ**, to sit alongside the existing blame-based SZZ so the two can be compared on the same
-  corpus
 - **`method` and `ast` nodes** in graph building, with a per-type pooled readout
 - **The multi-label risk head** and its annotation loop
 - **The explanation component**
