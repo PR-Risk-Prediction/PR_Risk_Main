@@ -8,7 +8,6 @@ import logging
 from typing import Any, Dict, Tuple
 
 import numpy as np
-from numpy import trapezoid
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import (
@@ -19,7 +18,7 @@ from sklearn.metrics import (
     roc_auc_score,
     confusion_matrix,
     classification_report,
-    precision_recall_curve,
+    average_precision_score,
 )
 from torch_geometric.loader import DataLoader
 from tqdm import tqdm
@@ -100,6 +99,7 @@ def evaluate(
     all_preds = []
     all_labels = []
     all_probs = []
+    all_pr_numbers = []
 
     for batch in tqdm(loader, desc="Evaluating", leave=False):
         batch = batch.to(device)
@@ -118,6 +118,14 @@ def evaluate(
         if logits.dim() == 1:
             logits = logits.unsqueeze(0)
 
+        pr_numbers = getattr(batch, "pr_number", None)
+        if torch.is_tensor(pr_numbers):
+            pr_numbers = pr_numbers.view(-1).tolist()
+        elif pr_numbers is None:
+            pr_numbers = [None] * target.size(0)
+        elif not isinstance(pr_numbers, (list, tuple)):
+            pr_numbers = [pr_numbers]
+
         if logits.size(0) != target.size(0):
             logger.warning(
                 "Size mismatch: logits %s, target %s", logits.size(0), target.size(0)
@@ -125,6 +133,8 @@ def evaluate(
             min_n = min(logits.size(0), target.size(0))
             logits = logits[:min_n]
             target = target[:min_n]
+        pr_numbers = list(pr_numbers)[: target.size(0)]
+        all_pr_numbers.extend(pr_numbers)
 
         loss = criterion(logits, target)
         total_loss += loss.item()
@@ -143,10 +153,13 @@ def evaluate(
 
     pr_auc = 0.0
     if len(unique_labels) > 1:
-        precision_vals, recall_vals, _ = precision_recall_curve(
-            all_labels, all_probs, pos_label=1
-        )
-        pr_auc = trapezoid(recall_vals,precision_vals)
+        # Was trapezoid(recall_vals, precision_vals), which integrates the wrong
+        # variable. Swapping the arguments does not fix it either, because
+        # precision_recall_curve returns recall in decreasing order, so the
+        # trapezoid comes out negative. average_precision_score is the correct
+        # quantity and is what train_gnn.py already uses for the test set.
+        # KNOWN_ISSUES.md issue 28.
+        pr_auc = average_precision_score(all_labels, all_probs)
 
     metrics = {
         "loss": total_loss / len(loader),
@@ -166,6 +179,7 @@ def evaluate(
         probs_np = np.array(all_probs)
         metrics.update(
             {
+                "pr_numbers": all_pr_numbers,
                 "labels": labels_np,
                 "preds": preds_np,
                 "probs": probs_np,

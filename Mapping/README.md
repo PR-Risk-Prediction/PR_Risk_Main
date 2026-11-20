@@ -69,5 +69,5 @@ between runs as the two-year cutoff moves forward. Two runs a month apart will n
 
 ## Full detail
 
-`docs/PIPELINE.md` section 8, including why the asymmetry is correct and the config-versus-CLI
+`docs/inherited/PIPELINE.md` section 8, including why the asymmetry is correct and the config-versus-CLI
 precedence trap.

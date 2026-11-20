@@ -1,19 +1,30 @@
 # Known issues in the inherited code
 
-Bugs and mismatches found while reading the previous project's implementation. **None of these is
-fixed.** They are recorded so they are on the record rather than rediscovered later, and so that a
-decision to fix one is a deliberate act with a date against it.
+Bugs and mismatches found while reading the previous project's implementation. Recorded so they are
+on the record rather than rediscovered later, and so that a decision to fix one is a deliberate act
+with a date against it.
 
-The migration carried five runtime fixes only, listed in [ATTRIBUTION.md](ATTRIBUTION.md). Nothing
-that changes a label, a feature value or a model has been touched, so that a reproduction of their
-reported result stays honest.
+**Fixed entries are struck through and kept, never deleted**, with the date and what the fix
+actually changed. An entry that disappears looks like an entry that was never there.
 
-Full detail with file and line citations is in `docs/PIPELINE.md` §15,
-`docs/FEATURE_EXTRACTION.md` §11 and `docs/MULTI_LABEL_PIPELINE.md` §11.
+The migration itself carried five runtime fixes only, listed in
+[ATTRIBUTION.md](ATTRIBUTION.md), and touched nothing that changes a label, a feature value or a
+model, so that a reproduction of their reported result stayed honest.
 
-Issues 1 to 23 were found by reading the code. Issues 24 to 26 were found later by measuring against
-the live database, and are listed in their own table because two of them would rank near the top of
-the first one. Numbering is append-only so that references from the component READMEs stay valid.
+**That constraint was lifted on 2026-09-22.** Issues 24 and 27 both change feature values, and they
+were fixed deliberately because the feature-expansion study cannot be built on a file embedding that
+describes the wrong version of the file. Graphs built before that date are not comparable with
+graphs built after. No graphs had been built on our side at the time, so nothing needed rebuilding,
+and the reproduction baseline will be run in both configurations so the difference is measured
+rather than assumed.
+
+Full detail with file and line citations is in `docs/inherited/PIPELINE.md` §15,
+`docs/inherited/FEATURE_EXTRACTION.md` §11 and `docs/inherited/MULTI_LABEL_PIPELINE.md` §11.
+
+Issues 1 to 23 were found by reading the code. Issues 24 onwards were found later by measuring
+against the live database, and are listed in their own table because two of them would rank near the
+top of the first one. Numbering is append-only so that references from the component READMEs stay
+valid.
 
 ## Priority
 
@@ -21,8 +32,8 @@ Ordered by how much damage each can do while looking like nothing is wrong.
 
 | # | Issue | Effect | Where |
 |---|---|---|---|
-| 1 | The Jira REST path stores Jira JSON in `raw_data`, but every downstream reader expects CSV column names | If REST succeeds, the step-3 bug corpus matches nothing and the positive class is silently empty. No error is raised. The pipeline only works via the CSV bulk-export path | `docs/PIPELINE.md` §5 |
-| 2 | No refactoring or test-file filter in SZZ | A reformat, a licence-header sweep or a mass rename that happens to be the last toucher of a line is attributed as bug-introducing. This is the dominant label-noise source and the main thing PR-SZZ should improve | `docs/PIPELINE.md` §7.4 |
+| 1 | The Jira REST path stores Jira JSON in `raw_data`, but every downstream reader expects CSV column names | If REST succeeds, the step-3 bug corpus matches nothing and the positive class is silently empty. No error is raised. The pipeline only works via the CSV bulk-export path | `docs/inherited/PIPELINE.md` §5 |
+| 2 | No refactoring or test-file filter in SZZ | A reformat, a licence-header sweep or a mass rename that happens to be the last toucher of a line is attributed as bug-introducing. This is the dominant label-noise source and the main thing PR-SZZ should improve | `docs/inherited/PIPELINE.md` §7.4 |
 | 3 | PRs filtered out of the buggy path remain eligible as non-buggy | Known bug-carriers can land in the negative class | `Mapping/pr_commit_mapper.py:295` |
 | 4 | `SZZ_{KEY}.files` is always `[]` | The writer sets a single `file_path` string; the reader expects `files`. Per-file SZZ detail survives only in the `szz_results/` JSON dump and the `_enhanced` collection. We need that detail later for explanation localisation | `SZZAnalysis/szz_orchestrator.py:154` |
 | 5 | The SZZ upsert key omits the file path | When one fix touches several files that blame to the same introducing commit, the rows collapse to one document, last write wins | `SZZAnalysis/szz_orchestrator.py:138` |
@@ -30,8 +41,8 @@ Ordered by how much damage each can do while looking like nothing is wrong.
 | 7 | Three output directories in `llm_oracle_labeling` are never created | `AcceptedLabels/`, `HumanEscalation/` and `ModelIntermediateOutputs/{model}/` are written with a bare `to_csv`. On a clean checkout this raises `FileNotFoundError`, which is swallowed and surfaces as a confusing crash one loop later | `Multi-Label-pipeline/llm_oracle_labeling/` |
 | 8 | Risk-type labels are mapped by positional index into `RISK_TYPE_LABELS` | Reordering that list silently relabels the entire dataset. No name lookup, no assertion | `Multi-Label-pipeline/extract_and_assign_labels.py:78-91` |
 | 9 | Escalated PRs are removed from the pool and never returned | The loop permanently discards exactly its hardest, most informative examples. `human_needed_*.csv` is write-only, nothing reads it | `Multi-Label-pipeline/llm_oracle_labeling/merger.py` |
-| 10 | `Non-risky` is unreachable through the loop | The candidate pool is restricted to PRs that have SZZ origin issues, while the oracle's rules forbid returning `Non-risky` when such issues exist. The class can only enter via the hand-built seed | `docs/MULTI_LABEL_PIPELINE.md` §5.2, §11 |
-| 11 | `commits(first: 100)` with no pagination | Long-lived PRs are truncated, so step 4 can miss their SHAs | `DataCollection/PRCollection/github_pr_collector.py:262` |
+| 10 | `Non-risky` is unreachable through the loop | The candidate pool is restricted to PRs that have SZZ origin issues, while the oracle's rules forbid returning `Non-risky` when such issues exist. The class can only enter via the hand-built seed | `docs/inherited/MULTI_LABEL_PIPELINE.md` §5.2, §11 |
+| 11 | `commits(first: 100)` with no pagination | Long-lived PRs are truncated, so step 4 can miss their SHAs. **Measured 2026-11-20 (study S4): 4 of the 4,399 study PRs stop at exactly 100 recorded commits while the PR has more, so their real change cannot be checked and the study leaves them out** | `DataCollection/PRCollection/github_pr_collector.py:262` |
 | 12 | Incremental fetch assumes PR number and date move together | Can terminate early and miss PRs | `DataCollection/PRCollection/github_pr_collector.py:385` |
 | 13 | Token rotation on `RATE_LIMITED` without sleeping | Tight retry loop when only one token is configured | `DataCollection/PRCollection/github_pr_collector.py:135-139` |
 | 14 | `SZZ_*_enhanced` uses `insert_many` | Duplicate rows on every re-run. The collection has no readers anywhere, so it is diagnostic only | `SZZAnalysis/szz_pydriller_native_enhanced.py:313` |
@@ -49,13 +60,19 @@ Ordered by how much damage each can do while looking like nothing is wrong.
 
 Added 2026-09-14 during the AST data-availability study. Every row here was verified against
 `prism_kafka_test`, not inferred from the code. Evidence and method in
-[docs/impl/AST_DATA_AVAILABILITY.md](docs/impl/AST_DATA_AVAILABILITY.md).
+[docs/impl/AST/AST_DATA_AVAILABILITY.md](docs/impl/AST/AST_DATA_AVAILABILITY.md).
 
 | # | Issue | Effect | Where |
 |---|---|---|---|
-| 24 | The PR-level file list keeps the **first** commit's row for each filename, including its `blob_url` | The graph builder fetches that URL and embeds the result with CodeBERT, so **every file embedding describes an intermediate state of the file rather than what the PR proposes**. On a 22-commit PR that can be a completely different file. Verified on six PRs where a file was touched more than once: first commit every time. The per-commit rows under `commits[].files[]` are correct, so the fix is a re-aggregation, not a re-fetch | `HeterogeneousGraphBuilding/prepare_prs_with_files.py:268` |
+| 24 | ~~The PR-level file list keeps the **first** commit's row for each filename, including its `blob_url`~~ **FIXED 2026-09-22** | The graph builder fetches that URL and embeds the result with CodeBERT, so **every file embedding describes an intermediate state of the file rather than what the PR proposes**. On a 22-commit PR that can be a completely different file. Verified on six PRs where a file was touched more than once: first commit every time. The per-commit rows under `commits[].files[]` are correct, so the fix is a re-aggregation, not a re-fetch. **Fix: the aggregation now takes the last commit that touched each file for `blob_url` and `sha`, keeps the running totals, and nets the status across the PR. Replayed over 400 multi-commit PRs and 21,721 file rows: 26.3% of rows get a corrected `blob_url`. Stored data is unchanged until the collection is re-run.** Corrected 2026-09-26: this entry first said `patch` was fixed too. It is not, because the per-commit endpoint's `patch` covers one commit only; see issue 29. **Checked 2026-11-20 (study S4): all 4,395 Kafka PRs checked still follow the original first-row aggregation, so every graph built so far, the study's included, does too** | `HeterogeneousGraphBuilding/prepare_prs_with_files.py:268` |
 | 25 | **37% of PRs in `PRs_With_Files_*` have no file data at all** | 2,594 of 6,993 Kafka PRs have an empty or absent `files` array, so they silently contribute nothing downstream. Root cause not established. Candidates are rate-limit failures during the original run, unreachable commits, and the 14 MB document guard | `HeterogeneousGraphBuilding/prepare_prs_with_files.py` |
-| 26 | `previous_filename` is dropped for renamed files | 1,419 Kafka rows have `status == "renamed"` and **none** carries the old path, so the before-side version cannot be located. A rename then reads as a pure addition, which fabricates a large false edit script, or gets discarded. The field is already present in the API response being parsed | `HeterogeneousGraphBuilding/dual_api_fetcher.py:242-250` |
+| 26 | ~~`previous_filename` is dropped for renamed files~~ **FIXED 2026-09-22** | 1,419 Kafka rows have `status == "renamed"` and **none** carries the old path, so the before-side version cannot be located. A rename then reads as a pure addition, which fabricates a large false edit script, or gets discarded. The field is already present in the API response being parsed. **Fix: the field is now copied in `fetch_commit_files_rest`. Existing rows still lack it, so PRs containing a renamed file need re-fetching before the value is present**. Until then the study reads renames from the local clone (`study/real_pr.py`) | `HeterogeneousGraphBuilding/dual_api_fetcher.py:242-250` |
+| 27 | ~~`is_deleted` on the `file` node never fires~~ **FIXED 2026-09-22** | `FileNodeEncoder.encode` tested `status == 'deleted'` but GitHub emits `removed`. Measured over 141,638 Kafka file rows: modified 119,835, added 17,279, renamed 2,678, removed 1,846, **deleted 0**. So the flag was permanently zero and the 1,846 removed files carried an all-zero change-type one-hot. Only the default encoder was affected; `node_encoders_with_embedding.py:484` already accepted both spellings, which is why this survived. **Fix: accept `removed` and `deleted`** | `HeterogeneousGraphBuilding/graph_building/node_encoders.py:346` |
+| 28 | ~~`pr_auc` is computed with the trapezoid arguments swapped~~ **FIXED 2026-09-22** | `trapezoid(recall_vals, precision_vals)` integrates the wrong variable, so every validation `pr_auc` logged during training was meaningless. Swapping the arguments does not fix it either: `precision_recall_curve` returns recall in decreasing order, so the trapezoid comes out negative. On a synthetic check the three candidates give 0.4025, -0.9240 and 0.9240, where the last is the true average precision. Only the test-set figure in `train_gnn.py:857` was correct, because it already used `average_precision_score`. **Fix: use `average_precision_score` here too** | `HeterogeneousGraphBuilding/graph_training/model_train.py:149` |
+| 29 | **The PR-level `patch` is one commit's diff, not the PR's** | Rows come from the per-commit endpoint, whose `patch` covers only that commit's change to the file. On a PR that edits a file in several commits, the stored patch describes one of those edits, the last since issue 24's fix and the first before it, and never the PR's whole change. File nodes embed this text only when `--use-embeddings` is on, which it is not by default. **Must be fixed before the embedding experiment runs.** The PR heads are now local, so the patch can be rebuilt from `merge-base..head` with git. Found by the Claude review of PR #3, 2026-09-26 | `HeterogeneousGraphBuilding/prepare_prs_with_files.py:297` |
+| 30 | **Per-file line counts are summed across commits, so churn is overstated** | `files[].additions` and `deletions` add each commit's counts, so a line changed in two commits counts twice. Against the PR-level `additions` and `deletions` in `Features_*`, over 4,398 Kafka PRs, the summed churn is 1.14 times higher at the median, 17.8 times at the 90th percentile, and more than 10% higher for 53.8% of PRs. The buggy-to-clean churn ratio is 4.23 summed and 3.42 from the PR-level totals. **Cause of the long tail confirmed 2026-11-20 (study S4): merge commits.** A merge of the default branch into the PR branch is fetched like any other commit, so the base branch's changes land in `files[]`, and in the file nodes. Over 4,395 Kafka PRs, 24.7% have file nodes for files the PR did not change. These are 82.3% of all file nodes (186,974 of 227,075) and carry 81.2% of all file-node lines, and 99.4% of them sit in the 15.5% of PRs whose branch has merge commits. The PR-level totals are right: the local clone's diff from base to head reproduces all eight PR-level inputs for 4,393 of the 4,395 PRs (see issue 32 for the other two). **Any size control must use the PR-level totals.** Found 2026-09-26 | `HeterogeneousGraphBuilding/prepare_prs_with_files.py` |
+| 31 | **`PRs_With_Files` silently drops commits whose file fetch failed** | The collector keeps a commit only if the file fetch returned files, then replaces the PR's commit list with the commits it kept. A failed fetch therefore removes the commit and every file it changed, with no error. Over the 4,395 study PRs (2026-11-20): 150 PRs lack 193 of 23,566 commits. Merge commits aside, 104 PRs lack 117 commits that changed files, and in 26 PRs whole files of the PR have no node in the graph (137 files, and PR 12383 lacks 66 of its 75). The study's smaller-PR tests leave these PRs out (`study/data/kafka_reproduce.csv`, column `not_eligible`). Found by the study's reproduce test (S4) | `HeterogeneousGraphBuilding/prepare_prs_with_files.py:258-263` |
+| 32 | **Two PRs have test and source inputs of 0 although they changed files** | `ML_Features` gives PRs 11599 and 11786, which changed 9 and 2 files, a `src_files_count` and `src_churn` of 0, and PR 11599 also a test count, test churn and ratio of 0, while their `total_churn` is right. The extractor's file list was probably empty when it ran. Two of 4,399 PRs, so negligible for training, but their stored inputs are wrong and the study leaves them out of its smaller-PR tests. Found 2026-11-20 by the study's reproduce test (S4) | `FeatureExtraction/comprehensive_feature_extractor.py` |
 
 **Two things that turned out to be fine**, recorded so they are not re-investigated:
 

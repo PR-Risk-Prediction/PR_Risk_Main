@@ -434,11 +434,15 @@ python tools\export_collection_to_csv.py `
 
 ## Documentation
 
-`docs/` holds **our** analysis of the inherited code and the design for our extensions. It is a
-secondary source: accurate on mechanism, but recording our reading rather than the original authors'
-intent. Every claim about their code cites a file and a line.
+`docs/` holds **our** documents, one folder per kind: analysis of the inherited code
+(`inherited/`), the design for our extensions (`design/`), implementation research and status
+(`impl/`), studies with their PDF editions (`studies/`), slide material (`presentations/`), and the
+kit that builds the PDF reports (`report_kit/`). The analysis is a secondary source: accurate on
+mechanism, but recording our reading rather than the original authors' intent. Every claim about
+their code cites a file and a line.
 
-Start with [docs/README.md](docs/README.md), which indexes all nine and suggests a reading order.
+Start with [docs/README.md](docs/README.md), which indexes every document and suggests a reading
+order.
 
 Also at the root:
 
@@ -460,4 +464,4 @@ The inherited pipeline is migrated, runnable and documented. Not yet started:
 - **The multi-label risk head** and its annotation loop
 - **The explanation component**
 
-Design for all four is in `docs/EXTENDING_THE_GNN.md` and `docs/EXPLAINABILITY.md`.
+Design for all four is in `docs/design/EXTENDING_THE_GNN.md` and `docs/design/EXPLAINABILITY.md`.

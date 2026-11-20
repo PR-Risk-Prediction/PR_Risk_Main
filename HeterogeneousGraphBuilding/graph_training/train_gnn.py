@@ -53,7 +53,11 @@ import logging
 import argparse
 import csv
 import hashlib
+import json
 import pickle
+import random
+import subprocess
+import time
 from pathlib import Path
 from collections import defaultdict
 
@@ -62,6 +66,12 @@ from data_utils import (
     stratified_split,
     time_based_split,
     load_db_name_map,
+)
+from feature_groups import (
+    apply_feature_mask,
+    apply_normalisation,
+    fit_normalisation,
+    groups_to_drop,
 )
 from model_definition import HeteroGNN
 from model_train import train_epoch, evaluate
@@ -509,15 +519,48 @@ def _choose_threshold_for_precision(labels, probs, target_precision):
 # Main Training Loop
 # ============================================================================
 
+def _git_sha() -> str | None:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=BASE_DIR, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except Exception:
+        return None
+
+
+def _write_predictions(path, split_name, details, mode="a"):
+    """One row per PR, so every study metric can be recomputed later from this file."""
+    new_file = not os.path.exists(path) or mode == "w"
+    with open(path, mode, newline="") as f:
+        writer = csv.writer(f)
+        if new_file:
+            writer.writerow(["split", "pr_number", "label", "prob_buggy"])
+        for pr, label, prob in zip(details["pr_numbers"], details["labels"], details["probs"]):
+            writer.writerow([split_name, pr, int(label), f"{float(prob):.6f}"])
+
+
 def main(args, seed=None, dataset=None):
     """Main training function"""
     if seed is None:
         seed = cfg.SEED
-    
-    # Set random seeds
+    started = time.time()
+
+    # Set random seeds. Deterministic kernels so that the same seed gives the same model.
+    random.seed(seed)
     torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
     np.random.seed(seed)
-    
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+    # A checkpoint left by an earlier run in the same folder must never be read back as this
+    # run's model, which is what happened when no epoch improved on the starting score.
+    os.makedirs(args.checkpoint_dir, exist_ok=True)
+    for stale in ("best_model.pt", "predictions.csv", "run.json"):
+        stale_path = os.path.join(args.checkpoint_dir, stale)
+        if os.path.exists(stale_path):
+            os.remove(stale_path)
+
     # Device
     device = torch.device('cuda' if torch.cuda.is_available() and not args.no_cuda else 'cpu')
     logger.info(f"Using device: {device}")
@@ -646,12 +689,37 @@ def main(args, seed=None, dataset=None):
         )
     
     # ========================================================================
+    # NORMALISE AND MASK (statistics from the training split only)
+    # ========================================================================
+
+    norm_stats = None
+    if args.normalize == "train":
+        norm_stats = fit_normalisation(train_data)
+        for graph in list(train_data) + list(val_data) + list(test_data):
+            apply_normalisation(graph, norm_stats)
+        with open(os.path.join(args.checkpoint_dir, "normalisation.json"), "w") as f:
+            json.dump(norm_stats, f)
+        logger.info("Normalised numeric features with statistics fitted on %s training graphs", len(train_data))
+
+    dropped_groups = groups_to_drop(
+        (args.drop_groups or "").split(","),
+        (args.keep_groups or "").split(",") if args.keep_groups else None,
+    )
+    if dropped_groups:
+        for graph in list(train_data) + list(val_data) + list(test_data):
+            apply_feature_mask(graph, dropped_groups)
+        logger.info("Removed feature groups: %s", dropped_groups)
+
+    # ========================================================================
     # CREATE DATA LOADERS
     # ========================================================================
-    
-    label_dist = dataset.get_label_distribution()
-    logger.info(f"Label distribution (Reference): {label_dist}")
-    
+
+    # Class weights come from the training split alone. They were computed over the whole
+    # dataset, which let the test labels shape the loss.
+    train_labels = [int(g.y.item()) for g in train_data]
+    label_dist = {0: train_labels.count(0), 1: train_labels.count(1)}
+    logger.info(f"Label distribution (training split): {label_dist}")
+
     dl_kwargs = _loader_kwargs(args, device)
     logger.info(
         "DataLoader settings: num_workers=%s, prefetch_factor=%s, pin_memory=%s, persistent_workers=%s",
@@ -661,7 +729,8 @@ def main(args, seed=None, dataset=None):
         bool(dl_kwargs.get('persistent_workers', False)),
     )
     train_loader = DataLoader(
-        train_data, batch_size=args.batch_size, shuffle=True, **dl_kwargs
+        train_data, batch_size=args.batch_size, shuffle=True,
+        generator=torch.Generator().manual_seed(seed), **dl_kwargs
     )
     val_loader = DataLoader(
         val_data, batch_size=args.batch_size, shuffle=False, **dl_kwargs
@@ -679,6 +748,7 @@ def main(args, seed=None, dataset=None):
         dropout=args.dropout,
         conv_type=args.conv_type,
         sage_aggr=args.sage_aggr,
+        readout=args.readout,
     ).to(device)
 
     
@@ -735,8 +805,10 @@ def main(args, seed=None, dataset=None):
     # Create checkpoint directory
     os.makedirs(args.checkpoint_dir, exist_ok=True)
     
-    # Training loop
-    best_val_f1 = 0.0  # Changed to F1 as primary metric
+    # Training loop. Starting below any reachable F1 means the first epoch always writes a
+    # checkpoint, so a run whose F1 never rises above 0 still evaluates its own model.
+    best_val_f1 = -1.0
+    best_epoch = None
     patience_counter = 0
     
     logger.info("Starting training...")
@@ -763,6 +835,7 @@ def main(args, seed=None, dataset=None):
         # Save best model based on F1
         if val_metrics['f1'] > best_val_f1:
             best_val_f1 = val_metrics['f1']
+            best_epoch = epoch
             patience_counter = 0
             
             checkpoint_path = os.path.join(args.checkpoint_dir, 'best_model.pt')
@@ -983,7 +1056,32 @@ def main(args, seed=None, dataset=None):
             f.write(f"PR curve: {pr_path}\n")
     
     logger.info(f"Test results saved to {results_file}")
-    
+
+    # Per-PR predictions for validation and test, and a record of the run.
+    predictions_path = os.path.join(args.checkpoint_dir, "predictions.csv")
+    val_details = evaluate(model, val_loader, criterion, device, return_details=True)
+    _write_predictions(predictions_path, "val", val_details, mode="w")
+    _write_predictions(predictions_path, "test", test_metrics, mode="a")
+    run_record = {
+        "seed": seed,
+        "git_sha": _git_sha(),
+        "args": {k: v for k, v in vars(args).items()},
+        "dropped_groups": dropped_groups,
+        "node_feature_dims": node_feature_dims,
+        "n_train": len(train_data),
+        "n_val": len(val_data),
+        "n_test": len(test_data),
+        "train_label_distribution": label_dist,
+        "best_epoch": best_epoch,
+        "best_val_f1": best_val_f1,
+        "test": {k: float(test_metrics[k]) for k in ("accuracy", "precision", "recall", "f1", "auc")},
+        "test_average_precision": None if avg_precision is None else float(avg_precision),
+        "seconds": round(time.time() - started, 1),
+    }
+    with open(os.path.join(args.checkpoint_dir, "run.json"), "w") as f:
+        json.dump(run_record, f, indent=2, default=str)
+    logger.info("Predictions saved to %s, run record to run.json", predictions_path)
+
     # Return test metrics for multi-seed evaluation
     return {
         'loss': test_metrics['loss'],
@@ -1087,6 +1185,18 @@ if __name__ == '__main__':
         choices=['mean', 'max', 'lstm'],
         help='Aggregator for SAGEConv (used when conv_type=sage)',
     )
+    parser.add_argument(
+        '--readout',
+        type=str,
+        default=cfg.READOUT,
+        choices=['pr_only', 'per_type'],
+        help=(
+            'How the graph is reduced to one vector. pr_only reads the main PR '
+            'node alone, which is the inherited behaviour. per_type pools every '
+            'node type separately and is required for method/ast nodes to '
+            'contribute at all.'
+        ),
+    )
 
     # Training hyperparameters
     parser.add_argument('--lr', type=float, default=cfg.LR)
@@ -1157,6 +1267,24 @@ if __name__ == '__main__':
         ),
     )
 
+    # Study options (docs/studies/EMPIRICAL_STUDY_DESIGN.md)
+    parser.add_argument(
+        '--seed', type=int, default=None,
+        help='Run once with this seed, instead of the model_config seed loop.',
+    )
+    parser.add_argument(
+        '--normalize', type=str, default='none', choices=['none', 'train'],
+        help='train: z-score the numeric node features with statistics from the training split only.',
+    )
+    parser.add_argument(
+        '--drop_groups', type=str, default='',
+        help='Comma-separated feature groups to remove (see feature_groups.py), e.g. author_history,size',
+    )
+    parser.add_argument(
+        '--keep_groups', type=str, default='',
+        help='Comma-separated feature groups to keep; every other group is removed.',
+    )
+
     args = parser.parse_args()
 
     if args.decision_threshold is not None:
@@ -1209,7 +1337,9 @@ if __name__ == '__main__':
     preloaded_dataset = load_source_dataset(args)
 
     # Multi-seed evaluation support
-    if cfg.NUM_SEEDS > 1:
+    if args.seed is not None:
+        main(args, seed=args.seed, dataset=preloaded_dataset)
+    elif cfg.NUM_SEEDS > 1:
         logger.info(f"\n{'='*80}")
         logger.info(
             "Running multi-seed evaluation with %s different seeds",
