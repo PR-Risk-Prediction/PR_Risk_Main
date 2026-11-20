@@ -305,7 +305,11 @@ def build_heterogeneous_graph_bottom_up(
     disable_file_code_embedding: bool = False,
     n_similar_prs: int = 0,
     similar_pr_mode: str = "cosine",
-    pr_commit_authors_map_output: Optional[str] = None
+    pr_commit_authors_map_output: Optional[str] = None,
+    db: Optional[pymongo.database.Database] = None,
+    pr_features_doc: Optional[Dict[str, Any]] = None,
+    pr_raw_doc: Optional[Dict[str, Any]] = None,
+    author_extractor: Optional[AuthorFeatureExtractor] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Build heterogeneous graph with BOTTOM-UP information flow
@@ -338,14 +342,24 @@ def build_heterogeneous_graph_bottom_up(
             - "same_author_recent": latest prior PRs by same authors as target PR
             - "author_overlap_recent": highest author-overlap prior PRs, then most recent
         pr_commit_authors_map_output: Optional JSON path to export PR->commit_authors map
-        
+        db: An open database to use instead of connecting to mongo_uri. It is not closed here.
+        pr_features_doc, pr_raw_doc: The target PR's ML_Features and PRs_With_Files documents, used
+            instead of reading them from the database. The empirical study (study/real_pr.py) passes
+            edited copies to build the graph of a smaller real PR. Both or neither.
+        author_extractor: An AuthorFeatureExtractor to reuse, so that its cache of earlier authors'
+            history is shared across many builds of the same PR.
+
     Returns:
         Dictionary containing the heterogeneous graph with bottom-up edges
     """
-    
-    # Connect to MongoDB
-    client = pymongo.MongoClient(mongo_uri)
-    db = client[db_name] if db_name else client['apache_kafka']
+
+    # Connect to MongoDB, unless the caller passes an open database
+    own_client = db is None
+    if own_client:
+        client = pymongo.MongoClient(mongo_uri)
+        db = client[db_name] if db_name else client['apache_kafka']
+    else:
+        client = db.client
     
     # Get collection names with fallback for ML_Features naming variants
     ml_collection, files_collection, _ = resolve_collection_names(db, repo_owner, repo_name)
@@ -362,23 +376,28 @@ def build_heterogeneous_graph_bottom_up(
     
     logger.info(f"Building BOTTOM-UP graph for PR #{pr_number} in {repo_owner}/{repo_name}")
     
-    # Step 1: Fetch PR features
-    pr_features = ml_features_collection.find_one({'pr_number': pr_number})
+    # Step 1: Fetch PR features (or take the caller's document)
+    if (pr_features_doc is None) != (pr_raw_doc is None):
+        raise ValueError("Pass both pr_features_doc and pr_raw_doc, or neither")
+    pr_features = pr_features_doc if pr_features_doc is not None else \
+        ml_features_collection.find_one({'pr_number': pr_number})
     if pr_features is None:
         logger.warning(f"PR #{pr_number} not found in ML_Features")
         return None
-    
-    # Step 2: Fetch PR raw data with commits and files
-    pr_raw_data = prs_with_files_collection.find_one({'pr_number': pr_number})
+
+    # Step 2: Fetch PR raw data with commits and files (or take the caller's document)
+    pr_raw_data = pr_raw_doc if pr_raw_doc is not None else \
+        prs_with_files_collection.find_one({'pr_number': pr_number})
     if pr_raw_data is None:
         logger.warning(f"PR #{pr_number} not found in PRs_with_Files")
         return None
-    
+
     # Extract commits from pr_raw_data (same as original script)
     commits = pr_raw_data.get('commits', [])
     if not commits:
         logger.warning(f"PR #{pr_number} has no commits")
-        client.close()
+        if own_client:
+            client.close()
         return None
     
     # Extract files (deduplicated across commits)
@@ -388,7 +407,8 @@ def build_heterogeneous_graph_bottom_up(
         # Could still build graph without files if needed
     
     # Step 3: Extract unique authors with historical features
-    author_extractor = AuthorFeatureExtractor(db, repo_owner, repo_name)
+    if author_extractor is None:
+        author_extractor = AuthorFeatureExtractor(db, repo_owner, repo_name)
     authors, author_id_to_idx, commit_to_author_mapping = author_extractor.extract_unique_authors_from_pr(
         pr_features, pr_raw_data
     )
@@ -729,11 +749,12 @@ def build_heterogeneous_graph_bottom_up(
 
     pr_node_numbers = [int(pr_number)] + related_unique_pr_numbers
 
+    # Only related PRs need reading here: the target's documents are set just below either way.
     feature_docs = list(
         ml_features_collection.find(
             {'pr_number': {'$in': pr_node_numbers}}
         )
-    )
+    ) if related_unique_pr_numbers else []
     pr_features_by_number: Dict[int, Dict[str, Any]] = {
         int(d.get('pr_number')): d
         for d in feature_docs
@@ -745,7 +766,7 @@ def build_heterogeneous_graph_bottom_up(
         prs_with_files_collection.find(
             {'pr_number': {'$in': pr_node_numbers}}
         )
-    )
+    ) if related_unique_pr_numbers else []
     pr_raw_by_number: Dict[int, Dict[str, Any]] = {
         int(d.get('pr_number')): d
         for d in raw_docs
@@ -768,7 +789,8 @@ def build_heterogeneous_graph_bottom_up(
 
     if not final_pr_numbers or int(pr_number) not in final_pr_numbers:
         logger.warning(f"Target PR #{pr_number} PR-node encoding failed; cannot build graph")
-        client.close()
+        if own_client:
+            client.close()
         return None
 
     target_pr_idx = final_pr_numbers.index(int(pr_number))
