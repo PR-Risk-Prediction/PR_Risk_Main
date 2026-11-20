@@ -14,8 +14,13 @@ S12) follow Section 13 of the design.
 | `s2_tabular.py` | S2 | logistic regression, XGBoost, size-only and smallest-first; every feature group removed and kept alone | model A graphs |
 | `run_gnn.py` | S1, RQ1 | trains the inherited GNN, every setting and seed, resumable | graphs, GPU |
 | `evaluate.py` | all | scores every run the same way, writes `outputs/summary.md` | predictions |
+| `real_pr.py` | S4 | a PR's real change from the local clone, and the inputs of a smaller real PR (files moved out) | MongoDB, clone |
+| `s4_reproduce.py` | S4 | the reproduce-the-original test for every PR, and how far the stored file lists stray from the real change | MongoDB, clone, model A runs |
 | `s5_context_swap.py` | S5 | RQ1 context swap, newcomer swap, author groups, node-type occlusion | trained runs |
-| `s7_rq3_rankers.py` | S7 | RQ3 file rankings: GNNExplainer, largest file, random | trained runs, damaged files |
+| `s6_rq2_search.py` | S6 | RQ2 counterfactual searches: edit spaces E1, E2 and E3, greedy and random, on 200 flagged test PRs | MongoDB, clone, trained runs, S4 |
+| `s7_rq3_rankers.py` | S7 | RQ3 rankings of each PR's real change: GNNExplainer, file occlusion, largest file, random | MongoDB, clone, trained runs, damaged files, S4 |
+| `s7_counterfactual_file.py` | S7 | RQ3's counterfactual file: E3's greedy search on S7's rows, ranked against the damaged files | MongoDB, clone, trained runs, S7 |
+| `s8_rating.py` | S8 | blind rating of 60 counterfactuals: one workbook per rater, then Cohen's kappa | S6, MongoDB (titles) |
 | `common.py`, `trained.py` | | paths, metrics, reloading a trained run | |
 
 Committed data, produced by the S0 and S3 scripts on 19 October 2026:
@@ -27,7 +32,26 @@ Committed data, produced by the S0 and S3 scripts on 19 October 2026:
 | `data/kafka_strict_label.csv` | the three stricter-label rules per PR; 1,432 of 2,340 buggy PRs kept |
 | `data/author_history_check.md` | the S0 author-history check (read this before reading any RQ1 author result) |
 
-`data/kafka_pr_files.csv.gz` (damaged files, 2.7 MB) and `outputs/` are not committed.
+`data/kafka_pr_files.csv.gz` (damaged files, 2.7 MB), `data/kafka_real_change.csv.gz` (each PR's real
+change, from S4) and `outputs/` are not committed.
+
+## The stored file lists are not the PR's change (S4)
+
+The graph's file and commit nodes come from `PRs_With_Files`, which collects each commit's files. Merge
+commits that bring the base branch into a PR add files the PR never changed, and a file changed in
+several commits has its lines counted once per commit (KNOWN_ISSUES.md issue 30). The PR-level size and
+test inputs are fine: the extractor took them from GitHub's list of the PR's changed files.
+
+So S4 reads each PR's **real change** from the local clone `repos/kafka_repo` (PR heads fetched by
+`tools/fetch_pr_refs.py`): the diff from the PR's base to its head, as GitHub shows it. The base is
+found from the PR's own commits in MongoDB, which also works for PRs opened against a release branch.
+A smaller real PR moves files of the real change out; `real_pr.py` explains how both parts' inputs
+are rebuilt. A PR is used only if its unedited rebuild reproduces its stored inputs, graph and scores
+exactly, and if every file of its real change can be moved out (`data/kafka_reproduce.csv`, column
+`eligible`; column `not_eligible` gives the reason otherwise). PRs whose recorded commit list stops at
+100 commits cannot be checked. PRs with a commit missing from `PRs_With_Files` cannot be split: the
+collector drops a commit whose file fetch failed, and with it the files it changed (KNOWN_ISSUES.md
+issue 31). Renames are read from the clone, because the stored rows lack the old path (issue 26).
 
 ## The two configurations of the inherited model
 
@@ -93,9 +117,45 @@ is in `study/outputs/gnn/<config>/<setting>/seed<N>/`.
 ```
 python study/evaluate.py                     # outputs/summary.md: prediction, RQ1 ablations, size bins, stricter label
 python study/s5_context_swap.py              # outputs/s5/A_full/summary.md
-python study/s7_rq3_rankers.py --seeds 42 --limit 20    # dry run, results not reported
-python study/s7_rq3_rankers.py               # outputs/s7/A_full/summary.md
 ```
+
+### 4b. Laptop: S4, the reproduce-the-original test (about 20 minutes), then S7 (about 2 hours)
+
+Both need MongoDB, the clone in `repos/kafka_repo` and model A's trained runs (setting full), so they
+run on the laptop. S7 rebuilds a smaller PR for every file it ranks (file occlusion), and reads which
+PRs S4 found eligible. Close large programs first: the laptop has 8 GB.
+
+```
+python study/s4_reproduce.py --limit 20     # dry run, writes study/outputs/s4_dry
+python study/s4_reproduce.py                # all PRs: study/data/kafka_reproduce.csv, reproduce_check.md
+python study/s7_rq3_rankers.py --seeds 42 --limit 10 --out study/outputs/s7_dry    # dry run
+python study/s7_rq3_rankers.py              # outputs/s7/A_full/summary.md, per_pr.csv, per_file.csv
+```
+
+### 4c. Laptop: S6, the RQ2 counterfactual searches
+
+Needs the same as S4 and S7. One frozen run of model A (seed 42) explains 200 flagged test PRs, under
+edit spaces E1, E2 and E3, each with a greedy and a random search of 2,000 model calls. The dry run's
+results are never reported (design Section 13).
+
+```
+python study/s6_rq2_search.py --limit 20 --out study/outputs/s6_dry      # dry run
+python study/s6_rq2_search.py               # outputs/s6/A_full_seed42/summary.md, results.csv, edits.csv
+python study/s7_counterfactual_file.py      # RQ3's counterfactual file: outputs/s7/A_full/counterfactual_file.md
+```
+
+The counterfactual file reuses S7's single moves (`per_file.csv`), so it runs after S7.
+
+### 4d. S8, the blind rating (two team members, by hand)
+
+```
+python study/s8_rating.py make --raters A,B     # results/S8_Rating_A.xlsx and S8_Rating_B.xlsx, outputs/s8/key.csv
+python study/s8_rating.py score --raters A,B    # Cohen's kappa; disagreements go to results/S8_Disagreements.xlsx
+```
+
+Each rater fills in their own workbook alone, before looking at the RQ2 results (design Section 8.5).
+`outputs/s8/key.csv` (not committed) says which search made each item: keep it away from the raters.
+After both are done, settle the disagreements together in `S8_Disagreements.xlsx` and score again.
 
 ### 5. Laptop: model B graphs (about 3.7 hours, sequential, overnight)
 
@@ -124,7 +184,9 @@ python study/s5_context_swap.py --config B
 | Model B build | laptop | measured 3.0 s per PR on 60 PRs: about 3.7 hours |
 | S2 | laptop | measured 13 s on 60 PRs; a few minutes for all |
 | One GNN run | laptop GPU | not yet measured on the full data; estimated 2 to 5 minutes, so 1 to 2 hours for model A's 25 runs |
-| S7 | GPU | estimated about 1 second per PR and seed: about 25 minutes for 5 seeds |
+| S4 | laptop | measured 18 minutes for all 4,399 PRs (20 November 2026) |
+| S7 | laptop GPU | measured 105 minutes for 305 PRs and 5 seeds (20 November 2026), mostly GNNExplainer |
+| S6 | laptop GPU | measured 64 minutes for 200 PRs (20 November 2026); a few PRs with very large graphs take most of it |
 
 ### Running on the department server
 
@@ -151,11 +213,11 @@ Then, on the server, inside `tmux` so the run survives a dropped connection:
 
 ```
 cd ~/FYP_PR_Risk/PR_Risk_Main && source ../venv/bin/activate
-python study/s2_tabular.py --graph-dir study/graphs/kafka_A && python study/run_gnn.py --config A && python study/evaluate.py && python study/s5_context_swap.py && python study/s7_rq3_rankers.py
+python study/s2_tabular.py --graph-dir study/graphs/kafka_A && python study/run_gnn.py --config A && python study/evaluate.py && python study/s5_context_swap.py
 ```
 
 S2 is repeated there (it takes minutes and is deterministic) so that one `summary.md` holds the GNN
-and tabular results together.
+and tabular results together. S4 and S7 cannot run there: they need MongoDB and the clone.
 
 Copy the results back to the laptop afterwards (Git Bash, from the repository root):
 
@@ -168,6 +230,8 @@ server.
 
 ## Reading the outputs
 
+- **The workbook** `results/Stage1_Results.xlsx` (built by `export_workbook.py --recalc`) starts with an
+  About sheet that explains the study in plain words and links to every other sheet. Start there.
 - **Thresholds** are chosen on the validation split by the best MCC, never on the test split.
 - **Smallest first** ranks small PRs first. Its ROC-AUC is low by construction, because size goes with
   bugs. It is a baseline for Recall@20%Effort only.
@@ -175,5 +239,9 @@ server.
   history is reported with that caveat.
 - **Determinism**: two runs with the same seed and configuration gave identical predictions
   (checked on the laptop GPU). Across machines, small differences are possible.
-- **Not run yet**: S4 (recomputing the inputs of a smaller real PR), and so RQ2, file occlusion and
-  the counterfactual file in RQ3; the Camel tabular run; everything in Stage 2.
+- **RQ3 ranks each PR's real change.** The first S7 run (October 2026) ranked the stored file lists,
+  which include files the PR did not change, and resampled (PR, seed) rows as if they were
+  independent PRs. The rerun with the current script replaces it: it ranks the real change, adds file
+  occlusion, and resamples PRs.
+- **RQ2's blind rating (S8) is done by hand**, by two team members, before they read the RQ2 results.
+- **Not run yet**: S8's rating; the Camel tabular run; everything in Stage 2.

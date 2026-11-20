@@ -54,6 +54,10 @@ PAIRS = [
     (("tabular", "xgb", "full"), ("gnn", "A", "full")),
     (("tabular", "lr", "full"), ("tabular", "size_floor", "full")),
     (("tabular", "xgb", "full"), ("tabular", "size_floor", "full")),
+    # Without any process input (amendment of 23 October 2026, Section 1.5): does the rest beat size alone?
+    (("gnn", "A", "no_process"), ("tabular", "size_floor", "full")),
+    (("tabular", "xgb", "no_process"), ("tabular", "size_floor", "full")),
+    (("tabular", "lr", "no_process"), ("tabular", "size_floor", "full")),
 ]
 
 
@@ -222,7 +226,7 @@ def main() -> None:
 
     fulls = [k for k in runs if k[2] == "full"]
     fulls.sort(key=lambda k: ORDER.index(k[:2]) if k[:2] in ORDER else 99)
-    name = lambda k: LABELS.get(k[:2], f"{k[0]} {k[1]}")
+    name = lambda k: LABELS.get(k[:2], f"{k[0]} {k[1]}") + ("" if k[2] == "full" else f", setting {k[2]}")
     lines = [
         "# Stage 1 results",
         "",
