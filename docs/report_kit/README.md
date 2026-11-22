@@ -4,6 +4,10 @@ Builds A4 PDF reports in the project's house style, with diagrams drawn as vecto
 font and colours as the text. [SKILL.md](SKILL.md) is the full guide: workflow, writing rules,
 components, colours, diagrams and pagination.
 
+Claude Code loads the guide as the `pdf-report` skill, through
+[.claude/skills/pdf-report/SKILL.md](../../.claude/skills/pdf-report/SKILL.md). Asking Claude for a
+report or a PDF for the supervisors is enough for it to follow the guide.
+
 ## Quick start
 
 ```

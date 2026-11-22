@@ -5,7 +5,7 @@
   <h1>Process or Code?<br>An Empirical Study Design</h1>
   <p class="subtitle">What our pull request risk model relies on, and whether its explanations can reach the code that was actually broken</p>
   <div class="meta">
-    <div><b>Type</b> Study design for review<span class="gap"></span><b>Date</b> 19 October 2026<span class="gap"></span><span class="pill amber">Not yet run</span></div>
+    <div><b>Type</b> Study design for review<span class="gap"></span><b>Date</b> 19 October 2026<span class="gap"></span><span class="pill amber">S0 and S3 run</span></div>
     <div><b>Prepared by</b> Thejitha Abeyrathna and Theekshana Wijerathne</div>
     <div><b>Based on</b> PRismBench database (queried 19 October 2026), PR_Risk_Main docs and code, discussion paper of 13 October 2026</div>
   </div>
@@ -181,8 +181,9 @@
     <div class="stat blue"><div class="v">4,399</div><div class="d">Kafka PRs with file-level data, out of 6,993</div></div>
     <div class="stat"><div class="v">2,340</div><div class="d">labelled buggy (53.2%)</div></div>
     <div class="stat"><div class="v">2,059</div><div class="d">labelled clean</div></div>
-    <div class="stat"><div class="v">+59%</div><div class="d">more PRs once the other 2,594 are fetched</div></div>
+    <div class="stat"><div class="v">Feb 2023</div><div class="d">where the file fetch stopped; the other 2,594 PRs are newer</div></div>
   </div>
+  <p><b>Why 4,399 PRs and not 6,993.</b> The 2,594 PRs without file data were all created between 25 January 2023 and July 2026. They are left out on purpose. A PR is labelled clean only after two years without a bug, so the newest PRs cannot be clean yet: every Kafka PR created in 2025 (313) and 2026 (67) is labelled buggy. Adding them would put years in which only buggy PRs can exist into the test period. A later fetch could add PRs up to mid-2024, the last ones with a full two-year watch, as a robustness check.</p>
   <div class="cards">
     <div class="card"><span class="pill red">Buggy</span><p style="margin-top:6pt">SZZ traced a later bug fix back to a commit in this PR.</p></div>
     <div class="card"><span class="pill green">Clean</span><p style="margin-top:6pt">The PR was merged, then watched for two years, and no bug was traced to it. The window guards against calling a PR clean only because its bug has not been found yet.</p></div>
@@ -217,7 +218,7 @@
         <dt>Graph</dt><dd>One heterogeneous graph per PR with PR, commit, file and author nodes. 10 edge types: four relations in both directions, plus file-to-file and PR-to-PR links.</dd>
         <dt>Inputs</dt><dd>41 numbers: 13 on the PR node, 8 on the author, 10 on each commit, 10 on each file.</dd>
         <dt>Network</dt><dd>Two GraphSAGE message-passing layers. It reads only the main PR node at the end.</dd>
-        <dt>Cannot see</dt><dd>anything about what the code does.</dd>
+        <dt>Cannot see</dt><dd>in its default build (A), anything about what the code does. See the two configurations below.</dd>
       </dl>
     </div>
     <div class="card">
@@ -231,7 +232,17 @@
       </dl>
     </div>
   </div></div>
-  <p>We <b>retrain the current model</b> on Kafka with five seeds, with the four inherited defects we found already fixed. The previous team's saved checkpoint serves only as a sanity check, because its training data and split were not recorded. Similar past PRs are not attached (the graph builder's default), so the author node is the only part of the graph that describes a person.</p>
+  <div class="keep"><p>The graph builder can add two things to the 41 numbers, and the previous team's report used both. So we study the current model in <b>two configurations</b>:</p>
+  <table class="t">
+    <thead><tr><th style="width:20%"></th><th style="width:34%">A: the builder's default</th><th>B: as the previous team reported it</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Text and code embeddings</td><td>none</td><td>a 768-number CodeBERT vector on each PR (title and description), commit (message) and file (the first 128 tokens of its patch)</td></tr>
+      <tr><td class="k">Similar past PRs</td><td>none</td><td>one earlier PR that shares a commit author, with its own commits, files and authors</td></tr>
+      <tr><td class="k">Cannot see</td><td>anything about what the code does</td><td>the structure of the change: each file is one truncated text vector, with no methods or lines</td></tr>
+      <tr class="blue"><td class="k">Used for</td><td>RQ1 to RQ3, because its inputs can be grouped, removed and swapped exactly</td><td>checking that the conclusions hold for the model as reported, and measuring what the embeddings and the sibling PR add</td></tr>
+    </tbody>
+  </table></div>
+  <p>We <b>retrain both</b> on our frozen Kafka split with five seeds each, after fixing the defects we found in the inherited training code: class weights now come from the training split only, a failed run can no longer report an earlier run's checkpoint, seeds and kernels are fixed so a run can be repeated exactly, inputs are normalised with statistics from the training split only, and every run saves its per-PR predictions. The previous team's saved checkpoint is not used. It is the embedding variant, and neither its training PRs nor its normalisation statistics were recorded, so it cannot be scored on our split without the risk that it has already seen the test PRs.</p>
   <p><b>Simple baselines.</b> Published work shows that simple models are hard to beat here: a model using only the number of added lines was competitive with deep learning approaches [2]. So every comparison also includes:</p>
   <ul class="plain">
     <li><b>Logistic regression and XGBoost</b> on the same 41 numbers. A PR has many commits and files, so their numbers are summed or averaged to give one row per PR. On Camel, which has no file data yet, they use the PR and author numbers only.</li>
@@ -292,13 +303,17 @@
   <p>PRs are ordered by creation date. The oldest 70% train the model, the next 10% are for validation, and the newest 20% are the test set. The lists of PR numbers are frozen in files, and every experiment reads the same lists. A random split would let the model learn from the future, which usually makes results look better than they will be in practice [3].</p>
   <figure>
     <div class="frame"><!--FIG:split--></div>
-    <figcaption><b>Figure 4.</b> The split measured on today's 4,399 Kafka PRs, and the buggy share by year. Light bars are years with few PRs. If the remaining 2,594 PRs are fetched first, the split is recomputed the same way before it is frozen.</figcaption>
+    <figcaption><b>Figure 4.</b> The frozen split of the 4,399 Kafka PRs with file data, and the buggy share by year. Light bars are years with few PRs. PRs created after February 2023 have no file data and are left out on purpose (Section 3.1).</figcaption>
   </figure></div></div>
   <p>The buggy share falls over time. Part of this is real change in the project, and part is that older PRs have had longer for their bugs to be found (Section 5.5 deals with that). Either way, a decision threshold fitted on the training years would suit a buggier world than the test years. Two checks follow:</p>
   <ul class="plain">
     <li>Every <b>decision threshold</b> is chosen on the validation set, which sits next to the test period.</li>
-    <li><b>Author history</b> must come only from PRs created before the one being scored. Otherwise the model could learn &ldquo;this author's later PRs were buggy&rdquo;, which it could never know in practice. We verify this on a sample before training.</li>
+    <li><b>Author history</b> must come only from what was known before the PR being scored. Otherwise the model could learn &ldquo;this author's later PRs were buggy&rdquo;, which it could never know in practice. We checked this on all 4,399 PRs (below).</li>
   </ul>
+  <div class="callout amber">
+    <div class="cl">Measured: the author history uses labels found later</div>
+    <p>The counts use only earlier PRs, and all 4,399 match a recount. But they count those PRs' <b>final</b> labels. For <b>84.2%</b> of PRs an earlier PR is counted as buggy although its bug was fixed only after this PR was created, and for <b>85.7%</b> an earlier PR is counted as clean although its two-year watch had not ended. On its own, the stored prior bug rate reaches a ROC-AUC of 0.580; built only from labels known at the time, 0.523. So the author-history inputs carry some information from the future. Every author-history result in RQ1 carries this caveat, and the next step adds a setting with the history recomputed from labels known at the time.</p>
+  </div>
 
   <h3><span class="n">5.2</span>How prediction is measured</h3>
   <table class="t">
@@ -370,7 +385,7 @@
   <h3><span class="n">6.2</span>Four measurements</h3>
   <div class="fcards">
     <div class="fc"><span class="i">a</span><p><b>Leave one group out.</b> Retrain without one group, for each group in turn, and measure how much ROC-AUC and Recall@20%Effort drop. A big drop means the model depends on that group. We retrain instead of shuffling one feature because the same information sits in several places: size, for example, is on the PR, commit and file nodes, and a model can fall back on another copy.</p></div>
-    <div class="fc"><span class="i">b</span><p><b>One group only.</b> Train on size only, author history only, text only, and all 41 numbers. This gives the floors: how far each kind of signal gets on its own. The tabular models run every group both ways. The GNN runs five settings (all, without author history, without size, size only, author history only), each with five seeds: 25 runs.</p></div>
+    <div class="fc"><span class="i">b</span><p><b>One group only.</b> Train on size only, author history only, text only, and all 41 numbers. This gives the floors: how far each kind of signal gets on its own. The tabular models run every group both ways. The GNN runs five settings on model A (all, without author history, without size, size only, author history only), each with five seeds: 25 runs. Model B adds three settings (all, without the embeddings, without the sibling PR): 15 runs, showing what the previous team's two additions contribute.</p></div>
     <div class="fc"><span class="i">c</span><p><b>Context swap.</b> For each test PR the trained model flags, replace only the seven author-history numbers with those of a real author, and score again. Five donors are drawn from the training PRs closest in churn, so the swap does not also change size. We record the <b>flip rate</b> and the mean score change, split by first-time and experienced authors. The reverse run gives unflagged PRs a first-time author's history and counts how many become flagged: the <b>newcomer effect</b>. We also report flag rate, precision and recall for the two author groups.</p></div>
     <div class="fc"><span class="i">d</span><p><b>Node-type occlusion.</b> Remove all author nodes, or all commit nodes, or all file nodes, at prediction time, and see how far the score moves. Descriptive only, because the model never saw such graphs in training.</p></div>
   </div>
@@ -605,6 +620,7 @@
         <dt>Random variation in training and search</dt><dd>Five seeds; fixed, recorded search seeds.</dd>
         <dt>Bugs in recomputing features after an edit</dt><dd>An unedited rebuild must reproduce the stored inputs and score exactly.</dd>
         <dt>Leakage from the future</dt><dd>Time-ordered split; author history from earlier PRs only.</dd>
+        <dt>Author history counts labels found later (measured)</dt><dd>A caveat on every author-history result; an extra setting with history from labels known at the time.</dd>
       </dl>
     </div>
   </div></div>
@@ -665,9 +681,9 @@
     <figcaption><b>Figure 12.</b> The steps by phase. Steps in the first column need only the database and can start the same day. The extended model (S9) is built alongside Stage 1.</figcaption>
   </figure></div>
   <div class="cards three">
-    <div class="card"><div class="cl">First results</div><p>S2 needs no graphs and gives the first RQ1 numbers within days. S3 is a database query that is already prototyped; its numbers are in Figure 2.</p></div>
+    <div class="card"><div class="cl">First results</div><p>S2 reads only model A's graphs, which build in about ten minutes, and gives the first RQ1 numbers within a day. S0 and S3 have been run; their numbers are in Figures 2 and 4.</p></div>
     <div class="card"><div class="cl">A dry run first</div><p>Before the RQ2 and RQ3 runs, the code runs on 20 PRs. This only checks that it works end to end. Its results are never reported: 20 PRs support no claim.</p></div>
-    <div class="card"><div class="cl">Where things run</div><p>The tabular steps run on a laptop. GNN training and the searches run on the department GPU server, started from a terminal with a logged command line.</p></div>
+    <div class="card"><div class="cl">Where things run</div><p>Steps that read the database (S0, S3, graph builds) run on the laptop, which holds the MongoDB copy. GNN training runs on the laptop GPU or the department server, to which the built graphs are copied. Every long run is started from a terminal with a logged command line.</p></div>
   </div>
   <div class="keep"><h3>What happens next</h3>
   <ol class="steps">

@@ -99,6 +99,7 @@ def evaluate(
     all_preds = []
     all_labels = []
     all_probs = []
+    all_pr_numbers = []
 
     for batch in tqdm(loader, desc="Evaluating", leave=False):
         batch = batch.to(device)
@@ -117,6 +118,14 @@ def evaluate(
         if logits.dim() == 1:
             logits = logits.unsqueeze(0)
 
+        pr_numbers = getattr(batch, "pr_number", None)
+        if torch.is_tensor(pr_numbers):
+            pr_numbers = pr_numbers.view(-1).tolist()
+        elif pr_numbers is None:
+            pr_numbers = [None] * target.size(0)
+        elif not isinstance(pr_numbers, (list, tuple)):
+            pr_numbers = [pr_numbers]
+
         if logits.size(0) != target.size(0):
             logger.warning(
                 "Size mismatch: logits %s, target %s", logits.size(0), target.size(0)
@@ -124,6 +133,8 @@ def evaluate(
             min_n = min(logits.size(0), target.size(0))
             logits = logits[:min_n]
             target = target[:min_n]
+        pr_numbers = list(pr_numbers)[: target.size(0)]
+        all_pr_numbers.extend(pr_numbers)
 
         loss = criterion(logits, target)
         total_loss += loss.item()
@@ -168,6 +179,7 @@ def evaluate(
         probs_np = np.array(all_probs)
         metrics.update(
             {
+                "pr_numbers": all_pr_numbers,
                 "labels": labels_np,
                 "preds": preds_np,
                 "probs": probs_np,

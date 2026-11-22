@@ -1,6 +1,6 @@
 ---
 name: pdf-report
-description: Build a polished A4 PDF report for supervisors or the team (a study design, a discussion paper answering feedback, a status or progress report) in this project's house style, with native vector diagrams, using docs/report_kit. Use whenever a design, study or decision has to become a readable PDF.
+description: "Build a polished A4 PDF report in the PR risk project's house style (Inter type, blue accent, coloured callouts, rounded tables, native vector diagrams) with docs/report_kit. Use this skill whenever a document has to reach supervisors, examiners or the team as a PDF: a study design, a discussion paper answering feedback, a status or progress report, a methodology write-up, or a PDF edition of any markdown in docs/. Also use it when the user asks for a report in the same style as Process_Features_Two_Head_Design.pdf or Empirical_Study_Design.pdf, wants readable diagrams in a report, or wants one of those PDFs revised, restyled or rebuilt, even if they only say make a pdf or write this up for my supervisors. Prefer it over generic PDF tooling for any report in this project. Do not use it for slide decks, Word documents, or reading and extracting text from existing PDFs."
 ---
 
 # Making a PDF report with the report kit
@@ -8,6 +8,10 @@ description: Build a polished A4 PDF report for supervisors or the team (a study
 The kit turns one HTML file of content and one Python file of figures into an A4 PDF in the house
 style: Inter type, a blue accent, coloured callouts, rounded tables, and diagrams drawn as vector
 graphics in the same font and palette as the text.
+
+Claude Code loads this guide as the `pdf-report` skill. The skill's entry point is
+`.claude/skills/pdf-report/SKILL.md`, which sends Claude here, so this file stays the only copy of the
+guide. If the trigger description changes, change it in both files.
 
 Two reports define the style:
 

@@ -70,7 +70,8 @@ Decisions with their reasoning, not descriptions of existing code.
 ## `report_kit/`: building PDF reports
 
 [report_kit/](report_kit/) builds the PDF reports in the house style. [SKILL.md](report_kit/SKILL.md)
-is the guide to writing, styling and drawing them; `template/` is a starting point.
+is the guide to writing, styling and drawing them; `template/` is a starting point. Claude Code loads
+the guide as the `pdf-report` skill.
 
 ## Where to start
 
