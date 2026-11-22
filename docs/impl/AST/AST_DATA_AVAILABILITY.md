@@ -4,7 +4,7 @@
 > one question with measured evidence, lays out the options, and ends with the choices that need to
 > be made before an implementation plan can be written.
 >
-> Design context: [EXTENDING_THE_GNN.md §5](../EXTENDING_THE_GNN.md#5-idea-2--one-unified-graph).
+> Design context: [EXTENDING_THE_GNN.md §5](../../design/EXTENDING_THE_GNN.md#5-idea-2--one-unified-graph).
 > Everything measured below came from the live `prism_kafka_test` database and the local clones under
 > `Seniors/Prism_Backup_Final/repos/`, on 2026-09-14.
 
@@ -112,7 +112,7 @@ include everyone else's work. And 32 out of 800 sampled PRs have a commit list t
 date, because rebases and cherry-picks rewrite author dates, so "first" and "last" by date are not
 reliable either.
 
-**So: base is the merge base, after is the PR head.** [EXTENDING_THE_GNN.md §3](../EXTENDING_THE_GNN.md)
+**So: base is the merge base, after is the PR head.** [EXTENDING_THE_GNN.md §3](../../design/EXTENDING_THE_GNN.md)
 currently says "parent commit" and "merge commit" for the two sides. That table needs correcting.
 
 ### 2.4 The thing you did not ask, which may matter more
@@ -186,9 +186,37 @@ no, and yes.**
 
 ### 4.1 Yes, squash merge is why the commits are not in the clone
 
+**First, the part that does not depend on merge strategy at all.** A pull request is opened from a
+fork, its commits live on that fork, and a normal `git clone` fetches only the project's own branches
+and tags. So a pull request's code is never in our clone **while the pull request is open**, which is
+exactly when we need to score it. No merge strategy changes that.
+
+Squash merging explains the second half: why the commits are still missing after the pull request has
+been merged, which is the state all our training data is in.
+
 Kafka almost never uses a real merge commit. **Only 42 of the last 2,000 commits on `trunk` have more
 than one parent.** Everything else is a squash or a rebase, which creates brand new commits on main
 and leaves the originals unreachable from any branch.
+
+**And this is not a Kafka quirk, though it is also not universal.** Counting commits with more than
+one parent in the first 3,000 commits of each clone:
+
+| Project | Multi-parent commits |
+|---|---:|
+| flink | 0 of 3,000 |
+| hbase | 0 of 3,000 |
+| kafka | 0 of 3,000 |
+| spark | 0 of 3,000 |
+| hadoop | 1 of 3,000 |
+| hibernate-orm | 2 of 3,000 |
+| camel | 10 of 3,000 |
+| **wildfly** | **1,260 of 3,000, 42%** |
+
+Seven of eight projects are effectively squash-or-rebase only. WildFly is the exception and would
+keep its pull request commits reachable from main. **The conclusion to draw is not that everyone
+squashes, but that merge strategy varies by two orders of magnitude across one corpus and is
+therefore not something a pipeline can depend on.** The `refs/pull` fetch works for all of them,
+merged or not.
 
 The distinction shows up cleanly when you test both cases:
 
@@ -366,7 +394,7 @@ file.
 
 This is a pre-existing bug in the inherited code, it affects the current binary model, and it has to
 be fixed before AST work regardless of which acquisition option is chosen. Worth adding to
-[KNOWN_ISSUES.md](../../KNOWN_ISSUES.md).
+[KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md).
 
 **It is not caused by squash merging**, and the correct per-commit values are still present in the
 same document, so the fix is probably a re-aggregation rather than a re-fetch. See
@@ -374,7 +402,7 @@ same document, so the fix is probably a re-aggregation rather than a re-fetch. S
 
 ### Defect 2: the design doc assumes PyDriller can see PR commits, it cannot
 
-[EXTENDING_THE_GNN.md §3](../EXTENDING_THE_GNN.md) says:
+[EXTENDING_THE_GNN.md §3](../../design/EXTENDING_THE_GNN.md) says:
 
 > Both versions of a file at a PR's boundary are available from the local clones you already have
 > under `repos/` ... PyDriller's `ModifiedFile` exposes `source_code` and `source_code_before`
@@ -473,8 +501,34 @@ git show <pr_head>:<path>                  # after
 | **Network** | one fetch per repo, then zero |
 | **Rate limits** | none, git protocol |
 | **Correctness** | exact, and it is anchor A |
-| **Risk** | fetch size is unmeasured. Most objects overlap with history already present, but 23k refs is not nothing |
-| **Mitigation** | fetch only the refs for PRs in the working set, in batches, rather than all of them |
+| **Forks** | **never contacted.** The clone has one remote, `apache/kafka`. GitHub keeps fork objects in the base repository's store and exposes them as `refs/pull/N/head` there |
+| **Disk** | **measured, about 30 KiB per pull request after repacking.** See below |
+| **Mitigation** | fetch only the refs for PRs in the working set, rather than all of them |
+
+#### Measured disk cost
+
+200 pull request refs, sampled across the whole number range, were fetched into the Kafka clone and
+then deleted, restoring the original object count exactly.
+
+| | Pack size | Objects |
+|---|---:|---:|
+| before | 311.49 MiB | 562,441 |
+| after fetching 200 refs | 339.09 MiB | 595,670 |
+| **after `git gc`** | **317.45 MiB** | 582,629 |
+
+The marginal cost after repacking is **5.96 MiB for 200 pull requests, roughly 30 KiB each**. A pull
+request's head commit shares almost its entire tree with main, so delta compression leaves only the
+changed blobs as genuinely new objects.
+
+| Scope | Estimate |
+|---|---:|
+| the 4,399 Kafka PRs that have file data | about 130 MB |
+| the 6,993 PRs in `PRs_With_Files` | about 210 MB |
+| all 23,457 Kafka PR refs | about 700 MB |
+
+**Repack after fetching.** Unpacked, the same 200 refs occupy 27.6 MiB, four and a half times the
+repacked figure. A bulk fetch followed by `git gc` is the right sequence, and gc on this clone took
+13 seconds.
 
 This is almost certainly the right answer. The clone is already a prerequisite, the marginal cost is
 one fetch, and it removes the GitHub API from the critical path entirely.
@@ -591,9 +645,76 @@ These are two decisions and an earlier draft ran them together.
 
 **Choose tree-sitter regardless.** Scala support then costs one extra package and one grammar handle,
 so the door stays open for the price of nothing. `javalang` would close it permanently, and the cost
-of being wrong about that is a re-implementation. Error tolerance is a second reason that stands on
-its own: we parse arbitrary historical revisions, some of which will not compile, and tree-sitter
-returns a tree with error nodes instead of raising.
+of being wrong about that is a re-implementation.
+
+#### The Scala argument collapsed, so the choice was re-tested against the two things that matter
+
+The original case for tree-sitter was "Scala is 28% of the corpus". That argument is gone. Rather
+than keep asserting the conclusion, both parsers were installed and run on the design document's own
+worked example. **Two results, and each is on its own sufficient.**
+
+**1. Line spans. javalang cannot provide them, and we need them for every node.**
+
+```
+tree-sitter                              javalang
+  if_statement     L3-5  b51-109           IfStatement          pos=(line=3, column=9)
+  binary_expression L3-3  b55-75           BinaryOperation      pos=None
+  method_invocation L3-3  b55-67           MethodInvocation     pos=(line=3, column=13)
+  type_identifier   L2-2  b18-24           ReferenceType        pos=None
+```
+
+tree-sitter gives **start line, end line, start byte and end byte for every node**. javalang gives a
+**start position only, no end**, and returns `pos=None` outright for several node kinds including
+`BinaryOperation` and `ReferenceType`.
+
+Line-level explanation needs `(start_line, end_line)` per node
+([§12.4](#124-the-chain-from-mask-to-annotation)). javalang cannot supply `end_line` for any node,
+and supplies nothing at all for some. **This alone decides it**, and it decides it for the Java-only
+scope as much as for a bilingual one.
+
+**2. Error tolerance, measured rather than assumed.** Given a Java file with an unbalanced
+parenthesis:
+
+```
+tree-sitter :  has_error=True, 2 ERROR nodes, tree still returned,
+               1 method_declaration still recovered
+javalang    :  raises JavaSyntaxError, whole file lost, no partial tree
+```
+
+We parse arbitrary historical revisions, including mid-refactor states and code that never compiled.
+One unparseable file degrading to `parse_ok = 0` is acceptable; one unparseable file aborting a
+batch is not.
+
+#### Node kind names differ across all three references, and this will bite
+
+Verified by running both parsers on the same source:
+
+| Construct | tree-sitter | javalang | Eclipse JDT, which Xu 2021 uses |
+|---|---|---|---|
+| method | `method_declaration` | `MethodDeclaration` | `MethodDeclaration` |
+| if | `if_statement` | `IfStatement` | `IfStatement` |
+| `a > b` | `binary_expression` | `BinaryOperation` | `InfixExpression` |
+| name reference | `identifier` | `MemberReference` | `SimpleName` |
+| statement | `expression_statement` | `StatementExpression` | `ExpressionStatement` |
+| parameter | `formal_parameter` | `FormalParameter` | `SingleVariableDeclaration` |
+| type | `type_identifier` | `ReferenceType` | `SimpleType` |
+| file root | `program` | `CompilationUnit` | `CompilationUnit` |
+
+Two consequences we have to handle rather than discover later.
+
+**Xu's AST-path recipes need translating.** Paths such as
+`MethodDeclaration-SingleVariableDeclaration-SimpleType-SimpleName` are Eclipse JDT class names.
+Under tree-sitter the same path is
+`method_declaration > formal_parameter > type_identifier`. The recipes are still usable, but as
+patterns to re-derive rather than strings to copy.
+
+**[EXTENDING_THE_GNN §5.2](../../design/EXTENDING_THE_GNN.md#the-ast-node)'s worked example is in javalang
+names and needs relabelling.** It says its numbers were "produced by actually parsing the code with
+`javalang`", and its node table lists `BinaryOperation`, `MemberReference`, `StatementExpression`
+and `BlockStatement`. Under tree-sitter those become `binary_expression`, `identifier`,
+`expression_statement` and `block`. The table also shows a line span for every node, including
+`BinaryOperation` at line 14, which **javalang could not have produced**, since that node returns
+`pos=None`. Those spans were illustrative rather than measured.
 
 **Scope the implementation to Java first.** That gives 100% AST coverage on camel, hadoop, hbase,
 hibernate and wildfly, and 92% on flink. For the stated goal of a tool for **Java** rather than a tool
@@ -673,7 +794,7 @@ Three things, and only the third is decisive.
 2. **Update versus insert.** Changing a condition inside an existing `if` reads as an update to one
    node, rather than as a changed span covering the whole statement.
 3. **The `method` node needs the before side regardless.** `cyclomatic_before`, `nloc_before` and
-   every `_delta` field in [the design's method node table](../EXTENDING_THE_GNN.md#the-method-node)
+   every `_delta` field in [the design's method node table](../../design/EXTENDING_THE_GNN.md#the-method-node)
    are computed from the before-side file. So **we are fetching both sides whether or not we run a
    tree diff.**
 
@@ -706,7 +827,7 @@ written up as one.
 
 The design already settles this and I am not reopening it, only checking it is implementable.
 
-[EXTENDING_THE_GNN.md §5.4](../EXTENDING_THE_GNN.md#541-pruning-is-deterministic) specifies
+[EXTENDING_THE_GNN.md §5.4](../../design/EXTENDING_THE_GNN.md#541-pruning-is-deterministic) specifies
 **ancestors and descendants of changed nodes**, deliberately rejecting the reference study's Louvain
 community detection because Louvain is stochastic and would make the same PR produce different graphs
 across runs, which would contaminate the explanation stability experiments.
@@ -727,7 +848,7 @@ declaration or an import has no enclosing method, and Scala has top-level `objec
 not methods in the Java sense. Some fraction of changes will have no method ancestor and the rule
 needs a defined answer for them.
 
-**No cap.** [§5.4.2](../EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) is explicit that size
+**No cap.** [§5.4.2](../../design/EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all) is explicit that size
 bounds were invented and removed, and that the plan is to measure the distribution first. The
 measurement is cheap, it needs parsing and pruning only, no training, and it should be the first
 number this work produces. The p90 of 79 files per PR and the max of 1,456 say the tail will be
@@ -737,7 +858,7 @@ dramatic.
 
 ## 11. Building the method and ast nodes
 
-The target shape, from [§5.2](../EXTENDING_THE_GNN.md#52-the-two-new-node-types):
+The target shape, from [§5.2](../../design/EXTENDING_THE_GNN.md#52-the-two-new-node-types):
 
 | Node type | One per | Carries |
 |---|---|---|
@@ -776,7 +897,7 @@ changed flag, and how does a mask weight on that node become a line a reviewer c
 
 ### 12.1 The feature vector
 
-From [EXTENDING_THE_GNN.md §5.2](../EXTENDING_THE_GNN.md#52-the-two-new-node-types), and it is
+From [EXTENDING_THE_GNN.md §5.2](../../design/EXTENDING_THE_GNN.md#52-the-two-new-node-types), and it is
 deliberately small:
 
 ```
@@ -805,7 +926,7 @@ what an if-statement means and reuses it everywhere.
 | **`moved`** | **no** | relocated rather than rewritten |
 
 **`moved` is the one that earns the tree diff.** Refactoring is the dominant SZZ label-noise source,
-recorded as issue 2 in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md), and a mass move that happens to be
+recorded as issue 2 in [KNOWN_ISSUES.md](../../../KNOWN_ISSUES.md), and a mass move that happens to be
 the last toucher of a line gets attributed as bug-introducing. A model that can see "this was moved,
 not written" has the feature it needs to discount that. A binary flag cannot express it at all, and
 under line ranges a moved block reads as a large delete plus a large insert, which is the maximally
@@ -837,7 +958,7 @@ after_span  : { path, start_line, end_line }  or null
 ```
 
 with the invariant that at least one is non-null. This is a correction to
-[§5.2](../EXTENDING_THE_GNN.md#line-spans-are-stored-not-learned), which assumes one span.
+[§5.2](../../design/EXTENDING_THE_GNN.md#line-spans-are-stored-not-learned), which assumes one span.
 
 Both stay **bookkeeping, never features**. A raw line number as a model input would let it learn
 position artefacts.
@@ -970,7 +1091,7 @@ because five of eight repositories contain no Scala at all and the one Scala-dom
 usable labels. Full numbers in [§8](#8-choosing-the-parser).
 
 **On Q2**, note that the design document said "parent commit" and "merge commit". Both were wrong and
-[EXTENDING_THE_GNN.md](../EXTENDING_THE_GNN.md) has been corrected in place with the evidence.
+[EXTENDING_THE_GNN.md](../../design/EXTENDING_THE_GNN.md) has been corrected in place with the evidence.
 
 **On Q3**, the sequencing is the part worth keeping: build the line-range version first. It is not
 throwaway work, it is the ablation baseline that says whether the edit action earned its cost.
@@ -993,13 +1114,14 @@ Three things that did not need answering to start, but will need answering befor
 
 Now that Q1 to Q6 are settled, the remaining unknowns are all measurements rather than decisions.
 
-1. **Measure the `refs/pull` fetch size on Kafka.** One command, decides
-   [option 1](#option-1-fetch-refspull-into-the-existing-clones-recommended). Everything else assumes
-   it is affordable and nothing has tested that.
+1. ~~Measure the `refs/pull` fetch size on Kafka.~~ **Done 2026-09-21.** About 30 KiB per pull
+   request after repacking, so roughly 210 MB for our working set and 700 MB for every ref.
+   [Option 1](#option-1-fetch-refspull-into-the-existing-clones-recommended) is affordable and is
+   confirmed as the plan.
 2. **Fetch refs for 20 Kafka PRs**, pull both sides of every changed Java file from git, and confirm
    the merge base gives a clean diff. This is the proof that the acquisition plan works end to end.
 3. **Parse those files with tree-sitter and report the node count distribution.** This is the number
-   [§5.4.3](../EXTENDING_THE_GNN.md#543-what-we-do-instead) says must exist before any size bound is
+   [§5.4.3](../../design/EXTENDING_THE_GNN.md#543-what-we-do-instead) says must exist before any size bound is
    considered, and it is also the first evidence of whether the tail is as bad as the 1,456-file
    maximum suggests.
 4. **Re-run `prepare_prs_with_files.py` on the 2,594 empty PRs** to confirm the diagnosis in

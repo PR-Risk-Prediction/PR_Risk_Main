@@ -8,6 +8,11 @@ NUM_LAYERS = 2
 DROPOUT = 0.3
 CONV_TYPE = "sage"
 SAGE_AGGR = "mean"
+# "pr_only" is the inherited readout and the B0a reproduction arm.
+# "per_type" pools every node type separately and is required before
+# `method` or `ast` nodes can contribute anything. See
+# docs/design/EXTENDING_THE_GNN.md section 5.5.
+READOUT = "pr_only"
 
 # Data split
 TRAIN_RATIO = 0.7

@@ -1,0 +1,153 @@
+<!--
+  Template report. Copy this folder, then replace the text. Every component the house style uses
+  appears once below. A figure goes where a FIG marker stands: an HTML comment holding FIG, a colon
+  and the figure's name from figures.py.
+  Rules that matter: no em or en dashes; explain every term; bind each heading to what follows it
+  with a keep div; build with pages turned on and look at every page.
+-->
+
+<!-- ================================================================ COVER -->
+<section class="cover">
+  <div class="cover-bar"></div>
+  <div class="kicker">Final year project &middot; Predicting pull request risks with explanations</div>
+  <h1>Report Title<br>Goes Here</h1>
+  <p class="subtitle">One sentence that says what the report answers, for whom, and why now</p>
+  <div class="meta">
+    <div><b>Type</b> Discussion paper<span class="gap"></span><b>Date</b> 1 January 2027<span class="gap"></span><span class="pill amber">Draft</span></div>
+    <div><b>Prepared by</b> Author One and Author Two</div>
+    <div><b>Based on</b> the sources the reader can check: documents, data, dates</div>
+  </div>
+
+  <div class="glance">
+    <div class="cl">At a glance</div>
+    <div class="cols">
+      <div>
+        <h4>The question</h4>
+        <p>State the one question this report answers. A reader who stops here should still know the <b>answer</b>.</p>
+        <h4>Our position</h4>
+        <p>The answer in two sentences, with the <b>key word</b> in bold.</p>
+      </div>
+      <div>
+        <h4>What follows</h4>
+        <ol>
+          <li><b>First point.</b> One line each.</li>
+          <li><b>Second point.</b> Keep the list short.</li>
+          <li><b>Third point.</b> Three to five items.</li>
+        </ol>
+      </div>
+    </div>
+  </div>
+
+  <div class="toc">
+    <div class="cl" style="color:#697584">Contents</div>
+    <ol>
+      <li><a href="#s1"><span class="n">1</span>Text, lists and callouts</a></li>
+      <li><a href="#s2"><span class="n">2</span>Tables, cards and figures</a></li>
+      <li><a href="#refs"><span class="n"></span>References</a></li>
+    </ol>
+  </div>
+</section>
+
+<!-- ================================================================ 1 -->
+<section class="sec">
+  <div class="keep"><h2 id="s1"><span class="n">1</span>Text, lists and callouts</h2>
+  <p class="lead">The lead paragraph says what the section does in one or two sentences. It is grey and slightly larger.</p></div>
+
+  <h3><span class="n">1.1</span>Body text</h3>
+  <p>Body text is 9.8 pt Inter. Use <b>bold</b> for the one phrase per paragraph a skimming reader must see. Write plain sentences, one idea each. Explain a term the first time it appears, for example: <b>churn</b>, the lines added plus the lines deleted.</p>
+  <ul class="plain">
+    <li><b>A plain list</b> for parallel points that need no order.</li>
+    <li><b>Each item</b> starts with its key words in bold.</li>
+  </ul>
+  <ol class="steps">
+    <li><b>A numbered step list</b> for things that happen in order.</li>
+    <li><b>Dark square numbers</b> mark the order.</li>
+  </ol>
+
+  <h3><span class="n">1.2</span>Callouts</h3>
+  <div class="callout grey">
+    <div class="cl">Feedback, paraphrased</div>
+    <p class="quote">&ldquo;Grey with a dark bar is for quoting someone: feedback, a requirement, a question asked.&rdquo;</p>
+  </div>
+  <div class="callout">
+    <div class="cl">A note</div>
+    <p>Blue is for a rule fixed in advance, a definition, or a side note the reader should not skip.</p>
+  </div>
+  <div class="callout amber">
+    <div class="cl">A caution</div>
+    <p>Amber is for a caveat, a known weakness, or anything that should make the reader careful.</p>
+  </div>
+  <div class="callout green">
+    <div class="cl">How we will read the result</div>
+    <ul>
+      <li><b>If one thing happens:</b> what it means for the design.</li>
+      <li><b>If the other happens:</b> what changes.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- ================================================================ 2 -->
+<section class="sec flow">
+  <div class="keep"><h2 id="s2"><span class="n">2</span>Tables, cards and figures</h2>
+  <p class="lead">Show numbers as tables or charts, choices as cards, and processes as figures.</p></div>
+
+  <div class="stats">
+    <div class="stat blue"><div class="v">4,399</div><div class="d">a headline number, with what it counts</div></div>
+    <div class="stat"><div class="v">53.2%</div><div class="d">a share, with its base</div></div>
+    <div class="stat amber"><div class="v">509 vs 116</div><div class="d">a comparison worth a glance</div></div>
+    <div class="stat green"><div class="v">98.3%</div><div class="d">coverage of something</div></div>
+  </div>
+
+  <div class="keep"><h3><span class="n">2.1</span>A table</h3>
+  <table class="t">
+    <thead><tr><th style="width:24%">Item</th><th>What it is</th><th style="width:18%"></th></tr></thead>
+    <tbody>
+      <tr><td class="k">First row</td><td>Bold first column, plain cells</td><td><span class="pill green">supports</span></td></tr>
+      <tr class="amber"><td class="k">Highlighted row</td><td>Amber marks the row the text discusses</td><td><span class="pill amber">changes</span></td></tr>
+      <tr class="green"><td class="k">Proposed row</td><td>Green marks a proposal or a good outcome</td><td><span class="pill">note</span></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3><span class="n">2.2</span>Cards</h3>
+  <div class="cards">
+    <div class="card"><span class="pill amber">Risk factor</span><h4>Two options side by side</h4><div class="example">Example: a short example line.</div><p>Cards compare two or three things of the same kind.</p></div>
+    <div class="card"><span class="pill green">Finding</span><h4>The other option</h4><div class="example">Example: its example.</div><p>Keep the cards the same length.</p></div>
+  </div>
+
+  <div class="rq">
+    <div class="rq-head"><span class="pill dark">Q1</span><span class="pill blue">Stage 1</span><span class="rq-q">A question card states one question, then what we expect, how we measure it, and what it decides.</span></div>
+    <div class="rq-grid">
+      <div><div class="cl">We expect</div><p>The hypothesis, in one or two sentences.</p></div>
+      <div><div class="cl">Main measures</div><p>What is counted.</p></div>
+      <div><div class="cl">Tests</div><p><b>D1</b> the decision it informs.</p></div>
+    </div>
+  </div>
+
+  <div class="keep"><h3><span class="n">2.3</span>Figures</h3>
+  <p>Every figure sits in a frame with a numbered caption. Add &ldquo;How to read it&rdquo; when the figure has more than one path.</p>
+  <figure>
+    <div class="frame"><!--FIG:flow--></div>
+    <figcaption><b>Figure 1.</b> What the figure shows, in one sentence. <span class="how"><b>How to read it:</b> the input branches into two treatments, and the decision picks the outcome.</span></figcaption>
+  </figure></div>
+  <figure>
+    <div class="frame"><!--FIG:bars--></div>
+    <figcaption><b>Figure 2.</b> A bar chart. Light bars are groups with few items.</figcaption>
+  </figure>
+
+  <div class="darkpanel">
+    <div class="cl">In one paragraph</div>
+    <p>A dark panel closes a report with its whole argument in one paragraph: the question, the answer, and what happens next.</p>
+  </div>
+</section>
+
+<!-- ================================================================ REFERENCES -->
+<section class="sec flow">
+  <div class="keep"><h2 id="refs">References</h2>
+  <div class="refs" style="margin-top:12pt">
+    <div class="r"><span class="i">[1]</span><span>A. Author and B. Author, &ldquo;Title of the paper,&rdquo; in <i>Proc. Venue</i>, 2024.</span></div>
+  </div></div>
+  <h3 style="margin-top:16pt">Project sources</h3>
+  <ul class="plain" style="font-size:8.6pt">
+    <li><b>Repository</b>: the documents and code the report draws on, with paths.</li>
+  </ul>
+</section>

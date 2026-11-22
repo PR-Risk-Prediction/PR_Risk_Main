@@ -77,7 +77,7 @@ Two changes are planned here and are not yet implemented.
 
 **Method and AST nodes.** A `method` node per changed method, and the pruned change subtree as `ast`
 nodes beneath it, with a readout that pools each node type separately. Design in
-`docs/EXTENDING_THE_GNN.md` section 5.
+`docs/design/EXTENDING_THE_GNN.md` section 5.
 
 **Base-side file retrieval.** `graph_building/file_content_fetcher.py` only ever fetches the *head*
 blob. There is no base or parent version anywhere in the inherited code, and AST diffing needs both.

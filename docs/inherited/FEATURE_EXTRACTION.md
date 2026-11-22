@@ -1,8 +1,8 @@
 # Feature Extraction — Deep Dive (Step 5 & 6)
 
 > Companion to [PIPELINE.md](PIPELINE.md). Covers
-> [FeatureExtraction/comprehensive_feature_extractor.py](../FeatureExtraction/comprehensive_feature_extractor.py)
-> (1,784 lines) and [FeatureExtraction/ml_data_filter.py](../FeatureExtraction/ml_data_filter.py) (527 lines).
+> [FeatureExtraction/comprehensive_feature_extractor.py](../../FeatureExtraction/comprehensive_feature_extractor.py)
+> (1,784 lines) and [FeatureExtraction/ml_data_filter.py](../../FeatureExtraction/ml_data_filter.py) (527 lines).
 >
 > Written from source. The README's description of this schema is inaccurate in several places —
 > see [§11](#11-discrepancies--known-gaps).
@@ -40,18 +40,18 @@ from step 4.
 | `Features_{owner}_{repo}` | **read + write** | Output; also read back mid-run for `author_prior_avg_pr_size` |
 
 Collection names are resolved once by `get_collection_names()`
-([:42](../FeatureExtraction/comprehensive_feature_extractor.py#L42)) into the module-level
+([:42](../../FeatureExtraction/comprehensive_feature_extractor.py#L42)) into the module-level
 `COLLECTIONS` dict.
 
 The write is a single upsert per PR keyed on `pr_number`
-([:1642](../FeatureExtraction/comprehensive_feature_extractor.py#L1642)), with a unique index
+([:1642](../../FeatureExtraction/comprehensive_feature_extractor.py#L1642)), with a unique index
 created at startup.
 
 ---
 
 ## 2. Entry point & CLI
 
-`main()` at [:1545](../FeatureExtraction/comprehensive_feature_extractor.py#L1545).
+`main()` at [:1545](../../FeatureExtraction/comprehensive_feature_extractor.py#L1545).
 
 | Flag | Default | Behaviour |
 |---|---|---|
@@ -72,15 +72,15 @@ The defaults mean an argument-free invocation silently targets `apache/kafka`.
 ## 3. PR selection & ordering
 
 1. **Gather** PR numbers from `Buggy_PRs_*` (unless `--non-buggy-only`) and `NonBuggy_PRs_*`
-   (unless `--buggy-only`) ([:1674-1705](../FeatureExtraction/comprehensive_feature_extractor.py#L1674-L1705)).
+   (unless `--buggy-only`) ([:1674-1705](../../FeatureExtraction/comprehensive_feature_extractor.py#L1674-L1705)).
    With `--limit N`, each class gets `N // 2`.
 2. **Resume** (default; disabled by `--force`): load `distinct('pr_number')` from `Features_*` and
    skip anything already extracted
-   ([:1617-1633](../FeatureExtraction/comprehensive_feature_extractor.py#L1617-L1633)). This makes
+   ([:1617-1633](../../FeatureExtraction/comprehensive_feature_extractor.py#L1617-L1633)). This makes
    interrupted runs cheap to continue — important, because a full project takes hours.
 3. **Chronological sort** — for every candidate, look up `createdAt` in `PRs_*`, substituting the
    sentinel `'9999-12-31'` when absent, then sort the whole task list ascending
-   ([:1714-1724](../FeatureExtraction/comprehensive_feature_extractor.py#L1714-L1724)).
+   ([:1714-1724](../../FeatureExtraction/comprehensive_feature_extractor.py#L1714-L1724)).
 
 Step 3 is **not cosmetic**: it is what makes the author-history features in
 [§8](#8-leakage-controls) correct. PRs with no `createdAt` sort last, so their history features are
@@ -91,7 +91,7 @@ computed against the most complete view — the safest placement.
 ## 4. Execution model
 
 Extraction is a plain sequential loop
-([:1740](../FeatureExtraction/comprehensive_feature_extractor.py#L1740)):
+([:1740](../../FeatureExtraction/comprehensive_feature_extractor.py#L1740)):
 
 ```python
 for task in pr_tasks:
@@ -99,7 +99,7 @@ for task in pr_tasks:
 ```
 
 This is deliberate. The comment at
-[:1734-1737](../FeatureExtraction/comprehensive_feature_extractor.py#L1734-L1737) states that
+[:1734-1737](../../FeatureExtraction/comprehensive_feature_extractor.py#L1734-L1737) states that
 sequential processing "ensures each PR's features are saved before the next PR queries them."
 Because `author_prior_avg_pr_size` reads the partially-written `Features_*` collection, and the
 other `author_prior_*` features count rows in `PRs_*` / `Buggy_PRs_*` / `NonBuggy_PRs_*` filtered
@@ -109,22 +109,22 @@ against an incomplete or inconsistent view. Throughput was traded for temporal c
 Consequences and hazards:
 
 - **`--workers` is a no-op.** It appears only in log lines
-  ([:1587-1589](../FeatureExtraction/comprehensive_feature_extractor.py#L1587-L1589),
-  [:1771](../FeatureExtraction/comprehensive_feature_extractor.py#L1771)). A reader who sets
+  ([:1587-1589](../../FeatureExtraction/comprehensive_feature_extractor.py#L1587-L1589),
+  [:1771](../../FeatureExtraction/comprehensive_feature_extractor.py#L1771)). A reader who sets
   `--workers 16` expecting a speed-up gets nothing, with no warning.
 - **Three locks are vestigial.** `cache_lock`, `api_lock`, `db_lock`
-  ([:196-198](../FeatureExtraction/comprehensive_feature_extractor.py#L196-L198)) guard the caches,
+  ([:196-198](../../FeatureExtraction/comprehensive_feature_extractor.py#L196-L198)) guard the caches,
   the REST call plus rate-limit bookkeeping, and the Mongo upsert. No thread is ever created, so
   none of them do anything today. They are almost certainly residue from an earlier threaded
   version that was disabled to fix exactly the correctness problem described above.
 - **If anyone re-enables threading, the locking discipline is inconsistent and will bite.**
   `make_github_request()` and `fetch_pr_diff()` hold `api_lock` around the `requests.get()` call
-  *itself* ([:435-439](../FeatureExtraction/comprehensive_feature_extractor.py#L435-L439),
-  [:566-569](../FeatureExtraction/comprehensive_feature_extractor.py#L566-L569)), so all REST
+  *itself* ([:435-439](../../FeatureExtraction/comprehensive_feature_extractor.py#L435-L439),
+  [:566-569](../../FeatureExtraction/comprehensive_feature_extractor.py#L566-L569)), so all REST
   traffic would remain fully serialised process-wide no matter how many workers exist — while
   `fetch_pr_files_graphql()`'s POST sits entirely **outside** any lock, with only the
   `API_CALLS_MADE` counter protected
-  ([:722-723](../FeatureExtraction/comprehensive_feature_extractor.py#L722-L723)). The net effect
+  ([:722-723](../../FeatureExtraction/comprehensive_feature_extractor.py#L722-L723)). The net effect
   would be no REST speed-up plus unsynchronised GraphQL. Restoring parallelism means solving the
   temporal-ordering problem first (e.g. precomputing author history in a separate pass), not just
   adding a thread pool.
@@ -138,15 +138,15 @@ batch or bulk endpoints are used anywhere.
 
 | Call | API | Endpoint | Feeds |
 |---|---|---|---|
-| `fetch_pr_info_from_github()` [:647](../FeatureExtraction/comprehensive_feature_extractor.py#L647) | REST | `/repos/{owner}/{repo}/pulls/{n}` | `additions`, `deletions`, `files_changed` |
-| `fetch_pr_files_graphql()` [:683](../FeatureExtraction/comprehensive_feature_extractor.py#L683) | GraphQL | `files(first: 100)` | The 16 test/source/language fields |
-| `fetch_github_user()` [:472](../FeatureExtraction/comprehensive_feature_extractor.py#L472) | REST | `/users/{login}` | Author profile block |
-| `fetch_pr_diff()` [:547](../FeatureExtraction/comprehensive_feature_extractor.py#L547) | REST | same PR URL with `Accept: application/vnd.github.v3.diff` | `raw_diff`, `cleaned_diff` |
+| `fetch_pr_info_from_github()` [:647](../../FeatureExtraction/comprehensive_feature_extractor.py#L647) | REST | `/repos/{owner}/{repo}/pulls/{n}` | `additions`, `deletions`, `files_changed` |
+| `fetch_pr_files_graphql()` [:683](../../FeatureExtraction/comprehensive_feature_extractor.py#L683) | GraphQL | `files(first: 100)` | The 16 test/source/language fields |
+| `fetch_github_user()` [:472](../../FeatureExtraction/comprehensive_feature_extractor.py#L472) | REST | `/users/{login}` | Author profile block |
+| `fetch_pr_diff()` [:547](../../FeatureExtraction/comprehensive_feature_extractor.py#L547) | REST | same PR URL with `Accept: application/vnd.github.v3.diff` | `raw_diff`, `cleaned_diff` |
 
 **Token handling.** `load_github_tokens()`
-([:154](../FeatureExtraction/comprehensive_feature_extractor.py#L154)) reads `.env` and falls back
+([:154](../../FeatureExtraction/comprehensive_feature_extractor.py#L154)) reads `.env` and falls back
 to scanning the environment for `GITHUB_TOKEN*`. `rotate_token()`
-([:200](../FeatureExtraction/comprehensive_feature_extractor.py#L200)) round-robins on HTTP 403
+([:200](../../FeatureExtraction/comprehensive_feature_extractor.py#L200)) round-robins on HTTP 403
 inside the two REST helpers. `RATE_LIMIT_REMAINING` is tracked only from REST response headers;
 retries use exponential backoff (`2**attempt`, capped 16 s, ≤5 attempts).
 
@@ -157,13 +157,13 @@ rotation, and no awareness of GraphQL's separate points-based quota. When it fai
 **Both caches are effectively dead.**
 
 - `AUTHOR_CACHE` is keyed `f"{username}_{reference_date.isoformat()}"`
-  ([:484](../FeatureExtraction/comprehensive_feature_extractor.py#L484)) where `reference_date` is
+  ([:484](../../FeatureExtraction/comprehensive_feature_extractor.py#L484)) where `reference_date` is
   the *current PR's* `createdAt`. Two PRs by the same author almost never share a timestamp, so the
   key is effectively unique per PR and the cache never hits. The keying is *correct* — account age
   must be computed as of the PR date — but it makes the cache pointless. A better design would
   cache the raw profile once per user and apply the date arithmetic afterwards.
 - `PR_FILES_CACHE` is keyed by `pr_number` and consulted exactly once per PR
-  ([:895](../FeatureExtraction/comprehensive_feature_extractor.py#L895)), so it can never hit
+  ([:895](../../FeatureExtraction/comprehensive_feature_extractor.py#L895)), so it can never hit
   within a run.
 
 ---
@@ -179,18 +179,18 @@ Mongo query filters.
 
 | Group | Count | Builder |
 |---|---|---|
-| 1 · Size / churn / code-change | 25 | `extract_source_code_metrics` [:803](../FeatureExtraction/comprehensive_feature_extractor.py#L803) |
-| 2 · PR text & readability | 25 | `extract_pr_textual_features` [:1175](../FeatureExtraction/comprehensive_feature_extractor.py#L1175) |
-| 3 · Temporal / process | 12 | `extract_temporal_features` [:1257](../FeatureExtraction/comprehensive_feature_extractor.py#L1257) |
-| 4 · Author / developer experience | 23 | `extract_author_features` [:1315](../FeatureExtraction/comprehensive_feature_extractor.py#L1315) |
-| 5 · Linked Jira issue | 39 | `extract_linked_issue_features` [:962](../FeatureExtraction/comprehensive_feature_extractor.py#L962) |
-| 6 · Raw diff blobs | 5 | inline [:1520-1530](../FeatureExtraction/comprehensive_feature_extractor.py#L1520-L1530) |
-| 7 · Bookkeeping | 5 | inline [:1485-1491](../FeatureExtraction/comprehensive_feature_extractor.py#L1485-L1491) |
+| 1 · Size / churn / code-change | 25 | `extract_source_code_metrics` [:803](../../FeatureExtraction/comprehensive_feature_extractor.py#L803) |
+| 2 · PR text & readability | 25 | `extract_pr_textual_features` [:1175](../../FeatureExtraction/comprehensive_feature_extractor.py#L1175) |
+| 3 · Temporal / process | 12 | `extract_temporal_features` [:1257](../../FeatureExtraction/comprehensive_feature_extractor.py#L1257) |
+| 4 · Author / developer experience | 23 | `extract_author_features` [:1315](../../FeatureExtraction/comprehensive_feature_extractor.py#L1315) |
+| 5 · Linked Jira issue | 39 | `extract_linked_issue_features` [:962](../../FeatureExtraction/comprehensive_feature_extractor.py#L962) |
+| 6 · Raw diff blobs | 5 | inline [:1520-1530](../../FeatureExtraction/comprehensive_feature_extractor.py#L1520-L1530) |
+| 7 · Bookkeeping | 5 | inline [:1485-1491](../../FeatureExtraction/comprehensive_feature_extractor.py#L1485-L1491) |
 | **Sum** | **134** | |
 | **Union (deduplicated)** | **134** | zero key collisions between groups |
 
 `build_comprehensive_features()`
-([:1473](../FeatureExtraction/comprehensive_feature_extractor.py#L1473)) merges groups 1–5 with
+([:1473](../../FeatureExtraction/comprehensive_feature_extractor.py#L1473)) merges groups 1–5 with
 `features.update(...)` and appends groups 6–7 inline. **Sum equals union**, so no group silently
 overwrites another — worth knowing, because `update()` would do so without complaint.
 
@@ -209,14 +209,14 @@ features** after excluding `pr_number` and `is_buggy`.
 
 Source: GitHub REST for the totals; GitHub GraphQL for the per-file breakdown. The `PRs_*`
 "read from Mongo first" branch at
-[:856](../FeatureExtraction/comprehensive_feature_extractor.py#L856) almost never fires, because
+[:856](../../FeatureExtraction/comprehensive_feature_extractor.py#L856) almost never fires, because
 step 2's GraphQL query never requests `additions`/`deletions`/`changedFiles` — so in practice a
 REST call happens for essentially every PR.
 
 | Feature | Type | Computation |
 |---|---|---|
 | `files_changed` | int | REST `changed_files` |
-| `num_commits` | int | `len(pr_doc['commits'])`; if stored as a string, `ast.literal_eval` first ([:850](../FeatureExtraction/comprehensive_feature_extractor.py#L850)) |
+| `num_commits` | int | `len(pr_doc['commits'])`; if stored as a string, `ast.literal_eval` first ([:850](../../FeatureExtraction/comprehensive_feature_extractor.py#L850)) |
 | `additions`, `deletions` | int | REST |
 | `total_churn` | int | `additions + deletions` |
 | `test_inclusion` | bool | True if any changed path satisfies `is_test_file()` |
@@ -224,14 +224,14 @@ REST call happens for essentially every PR.
 | `test_files_count`, `src_files_count` | int | File counts for the same split |
 | `test_to_src_ratio` | float | `test_churn / src_churn`, 3 dp; 0.0 when `src_churn == 0` |
 | `bug_fix` | bool | Keyword hit in the PR's own title+body: `fix, bug, error, issue, problem, crash, fail, broken`. **Not the label** — see [§7](#7-label-provenance--and-a-trap) |
-| `has_merge_conflicts` | bool | Initialised `False` at [:823](../FeatureExtraction/comprehensive_feature_extractor.py#L823) and **never assigned** — constant |
+| `has_merge_conflicts` | bool | Initialised `False` at [:823](../../FeatureExtraction/comprehensive_feature_extractor.py#L823) and **never assigned** — constant |
 | `files_modified`, `files_added`, `files_deleted`, `files_renamed` | int | From GraphQL `changeType`; anything not ADDED/DELETED/RENAMED counts as modified |
 | `is_small_pr` | bool | `total_churn < 100` |
 | `is_medium_pr` | bool | `100 ≤ total_churn < 500` |
 | `is_large_pr` | bool | `total_churn ≥ 500` |
 | `has_java_files`, `has_scala_files`, `has_python_files`, `has_doc_files`, `has_config_files` | bool | Extension match per file in an `elif` chain: `.java` → `.scala` → `.py` → `.md/.txt/.rst` → `.xml/.properties/.yml/.yaml/.json` |
 
-`is_test_file()` ([:744](../FeatureExtraction/comprehensive_feature_extractor.py#L744)) matches on
+`is_test_file()` ([:744](../../FeatureExtraction/comprehensive_feature_extractor.py#L744)) matches on
 **path strings only** — directory segments like `test/`, `tests/`, `spec/`, `__tests__` and name
 patterns like `test_*.py`, `*Test.java`. No file content is read anywhere in this group.
 
@@ -240,7 +240,7 @@ Two subtleties that matter downstream:
 - The three size buckets are mutually exclusive and exhaustive, so they encode exactly the same
   information as `total_churn` binned — collinear with it by construction.
 - **`src_files_count` counts every non-test file, including docs and config.** The classification
-  at [:939-941](../FeatureExtraction/comprehensive_feature_extractor.py#L939-L941) is a binary
+  at [:939-941](../../FeatureExtraction/comprehensive_feature_extractor.py#L939-L941) is a binary
   test/not-test split, so a README lands in the "src" bucket. This breaks step 6's doc-only
   predicate — see [§9](#9-step-6--ml_data_filterpy).
 
@@ -273,20 +273,20 @@ Source: `title` and `body` already in the `PRs_*` document. No network call.
 | `has_screenshots` | bool | Regex `!\[.*\]\(.*\)` — Markdown image |
 
 Helpers: `calculate_text_complexity()`
-([:287](../FeatureExtraction/comprehensive_feature_extractor.py#L287)),
-`extract_technical_keywords()` ([:320](../FeatureExtraction/comprehensive_feature_extractor.py#L320)).
+([:287](../../FeatureExtraction/comprehensive_feature_extractor.py#L287)),
+`extract_technical_keywords()` ([:320](../../FeatureExtraction/comprehensive_feature_extractor.py#L320)).
 
 Two things to flag:
 
 - **`readability_cli` is hand-rolled**, not `textstat`. `calculate_coleman_liau_index()`
-  ([:256](../FeatureExtraction/comprehensive_feature_extractor.py#L256)) implements
+  ([:256](../../FeatureExtraction/comprehensive_feature_extractor.py#L256)) implements
   `0.0588·L − 0.296·S − 15.8` directly. `textstat` is declared in
-  [requirements.txt](../requirements.txt) and never imported anywhere in the repo. Applying a
+  [requirements.txt](../../requirements.txt) and never imported anywhere in the repo. Applying a
   prose-readability formula to text full of stack traces and identifiers yields values well outside
   its intended range; treat it as a rough text-shape signal, not a reading grade.
 - **The technical vocabulary is Kafka-flavoured.** Six of the 36 terms — `kafka`, `broker`,
   `consumer`, `producer`, `partition`, `replication`
-  ([:353-360](../FeatureExtraction/comprehensive_feature_extractor.py#L353-L360)) — are
+  ([:353-360](../../FeatureExtraction/comprehensive_feature_extractor.py#L353-L360)) — are
   project-specific. `technical_keyword_count` is therefore not comparable across the eight
   projects: a Kafka PR can score up to 6 points that a Hibernate PR cannot earn. This matters for
   any cross-project or leave-one-project-out evaluation.
@@ -312,7 +312,7 @@ Source: `createdAt` / `mergedAt` / `closedAt` from `PRs_*`. No network call.
 Caveats: business hours and weekend are evaluated in **UTC**, not the author's local time, so for
 globally distributed projects they partly encode contributor geography rather than working
 patterns. `pr_lifespan_days` is a copy of `pr_time_to_merge_days` for merged PRs — exactly
-duplicated at [:1294](../FeatureExtraction/comprehensive_feature_extractor.py#L1294) — and diverges
+duplicated at [:1294](../../FeatureExtraction/comprehensive_feature_extractor.py#L1294) — and diverges
 only for closed-unmerged PRs, which the default `only_merged` labelling excludes anyway.
 
 ---
@@ -354,10 +354,10 @@ The largest group. Path: regex an issue key out of the PR title+body, then one `
 `Issues_{PROJECT_KEY}`.
 
 `extract_issue_keys_from_text()`
-([:53](../FeatureExtraction/comprehensive_feature_extractor.py#L53)) is driven by
+([:53](../../FeatureExtraction/comprehensive_feature_extractor.py#L53)) is driven by
 `feature_extractor.linked_issue.*` in the YAML. By default **only the exact `PROJECT-1234` pattern
 matches**: `linked_issue_key_pattern` ships empty, and a comment at
-[:149-150](../FeatureExtraction/comprehensive_feature_extractor.py#L149-L150) records that looser
+[:149-150](../../FeatureExtraction/comprehensive_feature_extractor.py#L149-L150) records that looser
 heuristics ("fixes #1234", bare numbers) were deliberately removed — a precision-over-recall
 choice that suits Apache projects, whose commit and PR titles conventionally carry the key.
 
@@ -391,7 +391,7 @@ exclusive**.
 `_has_exception_keywords`, `_has_log_keywords`.
 
 **Severity signals (5)** — from `analyze_issue_complexity()`
-([:375](../FeatureExtraction/comprehensive_feature_extractor.py#L375)):
+([:375](../../FeatureExtraction/comprehensive_feature_extractor.py#L375)):
 `linked_issue_has_error_keywords`, `_has_performance_keywords`, `_has_security_keywords`,
 `_has_data_loss_keywords`, and `linked_issue_severity_score` — a weighted sum,
 `security 0.5 + data-loss 0.4 + error 0.3 + performance 0.2`, capped at 1.0.
@@ -421,14 +421,14 @@ exclusive**.
 ### 6.7 Group 6 — Raw diff blobs (5)
 
 Added inline at
-[:1520-1530](../FeatureExtraction/comprehensive_feature_extractor.py#L1520-L1530).
+[:1520-1530](../../FeatureExtraction/comprehensive_feature_extractor.py#L1520-L1530).
 
 | Feature | Type | Computation |
 |---|---|---|
-| `raw_diff` | str | Unified diff via REST `Accept: application/vnd.github.v3.diff`, **truncated at 500 KB** ([:573-574](../FeatureExtraction/comprehensive_feature_extractor.py#L573-L574)) to stay under Mongo's 16 MB document limit |
+| `raw_diff` | str | Unified diff via REST `Accept: application/vnd.github.v3.diff`, **truncated at 500 KB** ([:573-574](../../FeatureExtraction/comprehensive_feature_extractor.py#L573-L574)) to stay under Mongo's 16 MB document limit |
 | `has_raw_diff` | bool | Whether the fetch returned anything |
 | `raw_diff_length` | int | `len(raw_diff)` |
-| `cleaned_diff` | str | `clean_diff_for_embedding()` ([:602](../FeatureExtraction/comprehensive_feature_extractor.py#L602)): keeps only `+`/`-` lines, strips `+++`/`---` headers, **truncated at 10,000 chars** |
+| `cleaned_diff` | str | `clean_diff_for_embedding()` ([:602](../../FeatureExtraction/comprehensive_feature_extractor.py#L602)): keeps only `+`/`-` lines, strips `+++`/`---` headers, **truncated at 10,000 chars** |
 | `cleaned_diff_length` | int | `len(cleaned_diff)` |
 
 The docstrings state these exist for "Word2Vec, Code2Vec" and "CodeBERT/embedding models". **No
@@ -451,8 +451,8 @@ Two things in this schema sound like the label. Only one is.
 
 | Field | What it is |
 |---|---|
-| `is_buggy` | **The ground truth.** Set from `label == 'buggy'` at [:1488](../FeatureExtraction/comprehensive_feature_extractor.py#L1488), where `label` records *which collection the PR number came from* — `Buggy_PRs_*` (SZZ-derived) or `NonBuggy_PRs_*` |
-| `bug_fix` | **An input feature.** True when the PR's own title or body contains any of `fix, bug, error, issue, problem, crash, fail, broken` ([:881-882](../FeatureExtraction/comprehensive_feature_extractor.py#L881-L882)) |
+| `is_buggy` | **The ground truth.** Set from `label == 'buggy'` at [:1488](../../FeatureExtraction/comprehensive_feature_extractor.py#L1488), where `label` records *which collection the PR number came from* — `Buggy_PRs_*` (SZZ-derived) or `NonBuggy_PRs_*` |
+| `bug_fix` | **An input feature.** True when the PR's own title or body contains any of `fix, bug, error, issue, problem, crash, fail, broken` ([:881-882](../../FeatureExtraction/comprehensive_feature_extractor.py#L881-L882)) |
 
 They are unrelated and often anti-correlated: a PR whose description says "fix" is describing a bug
 it *repairs*, whereas `is_buggy` means the PR *introduced* a defect found later. Treating `bug_fix`
@@ -471,15 +471,15 @@ The strongest engineering in this file. Every historical author metric is comput
 current PR's creation date**, not at extraction time.
 
 - **Account age.** `fetch_github_user(author_login, reference_date=pr_creation_date)`
-  ([:1374](../FeatureExtraction/comprehensive_feature_extractor.py#L1374)); inside, `ref_date`
+  ([:1374](../../FeatureExtraction/comprehensive_feature_extractor.py#L1374)); inside, `ref_date`
   defaults to now only when no reference is supplied
-  ([:518-519](../FeatureExtraction/comprehensive_feature_extractor.py#L518-L519)). So
+  ([:518-519](../../FeatureExtraction/comprehensive_feature_extractor.py#L518-L519)). So
   `author_account_age_days` is the age the account *had* when the PR was opened.
 - **Prior-PR counts.** Every history query carries `'createdAt': {'$lt': current_pr_created_at}`
-  ([:1401-1421](../FeatureExtraction/comprehensive_feature_extractor.py#L1401-L1421)), so a PR
+  ([:1401-1421](../../FeatureExtraction/comprehensive_feature_extractor.py#L1401-L1421)), so a PR
   never sees its author's later activity.
 - **Prior average size.** Filters `'pr_created_at': {'$lt': current_pr_created_at}` against
-  `Features_*` ([:1435](../FeatureExtraction/comprehensive_feature_extractor.py#L1435)).
+  `Features_*` ([:1435](../../FeatureExtraction/comprehensive_feature_extractor.py#L1435)).
 
 **This correctness depends on the chronological ordering from [§3](#3-pr-selection--ordering) and
 on sequential execution from [§4](#4-execution-model).** The three are one mechanism: sort
@@ -510,14 +510,14 @@ Turns `Features_*` into `ML_Features_*`. Never mutates the source.
 
 ### 9.1 Filters
 
-**`is_trivial_pr()`** ([:157](../FeatureExtraction/ml_data_filter.py#L157)) —
+**`is_trivial_pr()`** ([:157](../../FeatureExtraction/ml_data_filter.py#L157)) —
 `additions <= 10 AND files_changed <= 2`.
 
 Only `additions` is considered, so a PR that deletes 400 lines from one file with zero additions is
 classified trivial and dropped. If deletion-heavy changes are of interest for risk prediction, this
 threshold needs revisiting.
 
-**`is_documentation_only_pr()`** ([:112](../FeatureExtraction/ml_data_filter.py#L112)) — true when
+**`is_documentation_only_pr()`** ([:112](../../FeatureExtraction/ml_data_filter.py#L112)) — true when
 
 ```
 (has_doc_files AND NOT (has_java_files OR has_scala_files OR has_python_files) AND src_files_count == 0)
@@ -526,7 +526,7 @@ OR (has_config_files AND has_doc_files AND NOT has_code AND src_files_count == 0
 
 > **This predicate rarely fires.** Both branches require `src_files_count == 0`, but upstream
 > `src_files_count` counts every file that is not a *test* file — including docs
-> ([extractor:939-941](../FeatureExtraction/comprehensive_feature_extractor.py#L939-L941)). A PR
+> ([extractor:939-941](../../FeatureExtraction/comprehensive_feature_extractor.py#L939-L941)). A PR
 > editing only `README.md` therefore has `src_files_count == 1`, and the predicate is false. Genuine
 > documentation-only PRs are mostly removed by the *trivial* filter instead, if at all. The README
 > reports "Documentation-only PRs: 4 (0.0%)" against 2,290 trivial — consistent with the predicate
@@ -534,7 +534,7 @@ OR (has_config_files AND has_doc_files AND NOT has_code AND src_files_count == 0
 
 ### 9.2 Anonymisation
 
-`anonymize_author_info()` ([:48](../FeatureExtraction/ml_data_filter.py#L48)) — SHA-256 of
+`anonymize_author_info()` ([:48](../../FeatureExtraction/ml_data_filter.py#L48)) — SHA-256 of
 `f"{salt}_{value}"`, truncated to 16 hex chars, prefixed `anon_`. Applied to `author_login`,
 `author_company`, `author_location`, `author_bio`; empty values stay empty so `author_has_company`
 and friends keep their meaning. `author_created_at` is removed outright.
@@ -547,8 +547,8 @@ describe it that way in any ethics or data-management statement.
 
 ### 9.3 Field exclusion
 
-`EXCLUDED_FIELDS` ([:280](../FeatureExtraction/ml_data_filter.py#L280) and again at
-[:384](../FeatureExtraction/ml_data_filter.py#L384) — duplicated, must be kept in sync manually)
+`EXCLUDED_FIELDS` ([:280](../../FeatureExtraction/ml_data_filter.py#L280) and again at
+[:384](../../FeatureExtraction/ml_data_filter.py#L384) — duplicated, must be kept in sync manually)
 names 8 keys. Only 4 exist in real documents: `_id`, `extraction_date`, `data_source`,
 `author_created_at`. The other 4 — `extracted_at`, `is_trivial_pr`, `is_documentation_only`,
 `filtered_at` — are never written by the extractor; they are vestigial guards from a version that
@@ -561,9 +561,9 @@ Net effect: 134 → **131 fields**.
 
 | Mode | Function | Notes |
 |---|---|---|
-| `--analyze` | `analyze_dataset_quality()` [:177](../FeatureExtraction/ml_data_filter.py#L177) | Buckets docs into doc-only / trivial / valid, doc-only tested first so buckets are exclusive; reports class balance for the valid bucket |
-| `--export <file>` | `export_filtered_dataset()` [:265](../FeatureExtraction/ml_data_filter.py#L265) | Honours `--include-trivial` / `--include-doc-only`; anonymises; drops `EXCLUDED_FIELDS`; writes CSV with `pr_number`, `is_buggy` first |
-| `--create-collection` | `create_ml_ready_collection()` [:374](../FeatureExtraction/ml_data_filter.py#L374) | `delete_many({})` then `insert_many`; **always** excludes doc-only and trivial, **ignoring** the include flags |
+| `--analyze` | `analyze_dataset_quality()` [:177](../../FeatureExtraction/ml_data_filter.py#L177) | Buckets docs into doc-only / trivial / valid, doc-only tested first so buckets are exclusive; reports class balance for the valid bucket |
+| `--export <file>` | `export_filtered_dataset()` [:265](../../FeatureExtraction/ml_data_filter.py#L265) | Honours `--include-trivial` / `--include-doc-only`; anonymises; drops `EXCLUDED_FIELDS`; writes CSV with `pr_number`, `is_buggy` first |
+| `--create-collection` | `create_ml_ready_collection()` [:374](../../FeatureExtraction/ml_data_filter.py#L374) | `delete_many({})` then `insert_many`; **always** excludes doc-only and trivial, **ignoring** the include flags |
 
 The asymmetry in the last row is a real trap: `--include-trivial --create-collection` silently
 produces a collection with trivial PRs excluded. Only the CSV export respects those flags.
@@ -621,7 +621,7 @@ db.Issues_KAFKA.aggregate([{$group: {_id: "$source", n: {$sum: 1}}}])
 
 ## 11. Discrepancies & known gaps
 
-**README versus code** — [README.md:459-489](../README.md) describes `Features_*` inaccurately:
+**README versus code** — [README.md:459-489](../../README.md) describes `Features_*` inaccurately:
 
 | Claim | Reality |
 |---|---|
@@ -635,15 +635,15 @@ db.Issues_KAFKA.aggregate([{$group: {_id: "$source", n: {$sum: 1}}}])
 
 | Item | Location |
 |---|---|
-| `--workers` not wired to concurrency | [:1567](../FeatureExtraction/comprehensive_feature_extractor.py#L1567) |
-| `--batch-size` never referenced | [:1562](../FeatureExtraction/comprehensive_feature_extractor.py#L1562) |
-| `cache_lock` / `api_lock` / `db_lock` unused (single-threaded) | [:196-198](../FeatureExtraction/comprehensive_feature_extractor.py#L196-L198) |
-| `get_feature_list` imported, never called | [:20](../FeatureExtraction/comprehensive_feature_extractor.py#L20) |
-| `has_merge_conflicts` never assigned | [:823](../FeatureExtraction/comprehensive_feature_extractor.py#L823) |
-| Duplicated unreachable `return None` | [:1481-1482](../FeatureExtraction/comprehensive_feature_extractor.py#L1481-L1482) |
+| `--workers` not wired to concurrency | [:1567](../../FeatureExtraction/comprehensive_feature_extractor.py#L1567) |
+| `--batch-size` never referenced | [:1562](../../FeatureExtraction/comprehensive_feature_extractor.py#L1562) |
+| `cache_lock` / `api_lock` / `db_lock` unused (single-threaded) | [:196-198](../../FeatureExtraction/comprehensive_feature_extractor.py#L196-L198) |
+| `get_feature_list` imported, never called | [:20](../../FeatureExtraction/comprehensive_feature_extractor.py#L20) |
+| `has_merge_conflicts` never assigned | [:823](../../FeatureExtraction/comprehensive_feature_extractor.py#L823) |
+| Duplicated unreachable `return None` | [:1481-1482](../../FeatureExtraction/comprehensive_feature_extractor.py#L1481-L1482) |
 | `AUTHOR_CACHE` / `PR_FILES_CACHE` structurally unable to hit | [§5](#5-external-data-sources) |
-| `EXCLUDED_FIELDS` duplicated, half its entries nonexistent | [ml_data_filter:280](../FeatureExtraction/ml_data_filter.py#L280), [:384](../FeatureExtraction/ml_data_filter.py#L384) |
-| `textstat` declared, never imported | [requirements.txt](../requirements.txt) |
+| `EXCLUDED_FIELDS` duplicated, half its entries nonexistent | [ml_data_filter:280](../../FeatureExtraction/ml_data_filter.py#L280), [:384](../../FeatureExtraction/ml_data_filter.py#L384) |
+| `textstat` declared, never imported | [requirements.txt](../../requirements.txt) |
 | `pydriller` declared but unused *here* (used by `SZZAnalysis/`) | — |
 
 ---
@@ -662,7 +662,7 @@ Established by reading the full module:
 - No identifier, API-usage, or control-flow extraction.
 - The only code-adjacent signals are **filename/extension flags** and `is_test_file()`, both pure
   path-string matching that never opens a file.
-- `import ast` at [:849](../FeatureExtraction/comprehensive_feature_extractor.py#L849) is
+- `import ast` at [:849](../../FeatureExtraction/comprehensive_feature_extractor.py#L849) is
   `ast.literal_eval` deserialising a stringified Python list — a naming coincidence with
   "AST", not syntax analysis.
 - `raw_diff` / `cleaned_diff` hold code *text*, never parsed, and read by nothing.
@@ -683,7 +683,7 @@ assuming full-corpus support.
 Verified while writing this document, and probably the most useful single finding here:
 
 **`pydriller` is already a project dependency** (declared in
-[requirements.txt](../requirements.txt), used by [SZZAnalysis/](../SZZAnalysis/)), and its
+[requirements.txt](../../requirements.txt), used by [SZZAnalysis/](../../SZZAnalysis/)), and its
 `ModifiedFile` object already exposes, per changed file
 (`venv/Lib/site-packages/pydriller/domain/commit.py:226-423`):
 
@@ -739,7 +739,7 @@ inside an existing loop is performance risk. That is the signal the current sche
 Two shapes, with different trade-offs:
 
 **A sixth builder function**, alongside the existing five in `build_comprehensive_features()`
-([:1494-1518](../FeatureExtraction/comprehensive_feature_extractor.py#L1494-L1518)). Simplest, and
+([:1494-1518](../../FeatureExtraction/comprehensive_feature_extractor.py#L1494-L1518)). Simplest, and
 the output lands in `Features_*` automatically. But it runs inside the sequential per-PR loop, so
 any per-file parsing cost multiplies by PR count with no parallelism available
 ([§4](#4-execution-model)) — and heavyweight options (c)/(d) would make a multi-hour run a

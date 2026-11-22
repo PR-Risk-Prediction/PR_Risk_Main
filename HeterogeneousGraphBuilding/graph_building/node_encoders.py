@@ -340,10 +340,14 @@ class FileNodeEncoder:
         features.append(1.0 if is_source else 0.0)
         
         # 6-9. Change type (one-hot)
+        # GitHub emits 'removed', never 'deleted'. Testing only for 'deleted'
+        # left this slot permanently zero and gave removed files an all-zero
+        # one-hot. 'deleted' is kept as an accepted spelling for any hand-built
+        # or pre-existing input. KNOWN_ISSUES.md issue 27.
         status = file_data.get('status', '').lower()
         features.append(1.0 if status == 'added' else 0.0)
         features.append(1.0 if status == 'modified' else 0.0)
-        features.append(1.0 if status == 'deleted' else 0.0)
+        features.append(1.0 if status in ('removed', 'deleted') else 0.0)
         features.append(1.0 if status == 'renamed' else 0.0)
         
         # 10. File extension (categorical)

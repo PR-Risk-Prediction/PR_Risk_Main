@@ -1,0 +1,9 @@
+{
+  "title": "Process or Code? An Empirical Study Design",
+  "footer": "Process or Code? An Empirical Study Design",
+  "author": "Thejitha Abeyrathna, Theekshana Wijerathne",
+  "subject": "Study design: what the PR risk model relies on, and whether its explanations reach the damaged code",
+  "keywords": "PR risk prediction, GNN, counterfactual explanations, process features, empirical study",
+  "output": "../Empirical_Study_Design.pdf",
+  "cover": true
+}

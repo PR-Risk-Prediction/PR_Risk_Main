@@ -3,7 +3,7 @@
 > Analysis of two candidate designs for adding AST/code-structure features to the existing
 > heterogeneous GNN and moving from binary buggy/non-buggy to fine-grained risk types.
 >
-> Prerequisite: [GNN_ARCHITECTURE.md](GNN_ARCHITECTURE.md) — what the current model does.
+> Prerequisite: [GNN_ARCHITECTURE.md](../inherited/GNN_ARCHITECTURE.md) — what the current model does.
 >
 > Reference paper: *Defect Prediction With Semantics and Context Features of Codes Based on
 > Graph Representation Learning* (Xu, Wang & Ai — IEEE Trans. Reliability 70(2), 2021).
@@ -22,8 +22,10 @@
    - [5.3 The graph, drawn](#53-the-graph-drawn)
    - [5.4 Building the graph](#54-building-the-graph)
      - [Does it need bounding at all?](#542-does-it-need-bounding-at-all)
+     - [5.4.4 Dependence edges, and why the AST stays](#544-dependence-edges-and-why-the-ast-stays)
    - [5.5 The readout, and why depth is no longer the question](#55-the-readout-and-why-depth-is-no-longer-the-question)
    - [5.6 What this costs, and what stays uncertain](#56-what-this-costs-and-what-stays-uncertain)
+   - [5.7 What the counterfactual explainer needs from the graph](#57-what-the-counterfactual-explainer-needs-from-the-graph)
 6. [Labels and active learning — the objection that decides it](#6-labels-and-active-learning--the-objection-that-decides-it)
    - [Multi-label, not multi-class](#the-label-is-a-vector-of-four-independent-yesno-answers)
    - [`Non-risky` is not a fifth output](#non-risky-is-not-a-fifth-output)
@@ -209,7 +211,7 @@ inference anyway.
 > An earlier draft of this section named the two sides **"parent commit"** and **"merge commit"**, and
 > said both were available from the local clones through PyDriller. **Both claims were wrong.** The
 > table above is the corrected version. Full evidence in
-> [impl/AST_DATA_AVAILABILITY.md](impl/AST_DATA_AVAILABILITY.md).
+> [impl/AST/AST_DATA_AVAILABILITY.md](../impl/AST/AST_DATA_AVAILABILITY.md).
 >
 > **The merge commit is the wrong anchor.** It does not exist when a pull request is opened, which is
 > exactly when the model has to run, so training on it is train and serve skew. It also folds in
@@ -588,13 +590,16 @@ a name or a literal. Small on purpose. The information lives in the structure, n
 
 #### Line spans are stored, not learned
 
-Every `ast` node carries `start_line` and `end_line` from the parser, and the file path it came from.
+Every `ast` node carries a span on each side it exists on: `after_span` on the PR's head version and
+`before_span` on the merge base, each with start and end lines and byte offsets, plus the file path.
+A deleted node has only a base span and an inserted node only a head span.
 
 **These are bookkeeping, not features.** They are never fed to the model. A raw line number is
-meaningless as a signal and would let the model learn position artefacts. They exist so that when an
-explanation selects an `ast` node, that node can be resolved to a location in the diff. This is what
-makes line-level explanation direct rather than inferred, and it is described in
-[EXPLAINABILITY.md](EXPLAINABILITY.md#7-lines-come-from-the-ast-nodes).
+meaningless as a signal and would let the model learn position artefacts. They exist so that code can
+be addressed. The counterfactual explainer places every edit with them: it deletes an inserted
+statement by its head span, restores a deleted one from its base span, and reports each edit as lines
+in a diff. Byte offsets make the edit exact, and lines make it readable. See
+[EXPLAINABILITY.md §10](EXPLAINABILITY.md#10-what-a-counterfactual-resolves-to).
 
 #### The edges
 
@@ -623,6 +628,21 @@ express, which is how those nodes are arranged.
 The aggregator matters more here than elsewhere. Mean gives "what this change looks like overall",
 max gives "the single most alarming element in it". Risk is often driven by one element, so this is
 worth ablating rather than assuming.
+
+#### Optional: dependence edges
+
+Two further relations are an **ablation arm**, not part of the base design (Decision 3 of
+[EXPLAINABILITY.md](EXPLAINABILITY.md#in-one-page)). Both connect statement-level `ast` nodes inside
+one method, and both have reverses.
+
+| Relation | From | To | What it carries |
+|---|---|---|---|
+| `flows_to` | the statement that defines a local variable or parameter | a statement that uses that definition | **data dependence**: where a value goes |
+| `controls` | a branch or loop condition | a statement whose execution it decides | **control dependence**: what a condition guards |
+
+`child_of` says how the code is arranged. These two say how it behaves: a null check `controls` the
+dereference it guards, and an assignment `flows_to` the call that uses it. How they are built, and
+why the AST stays as the backbone, is in [5.4.4](#544-dependence-edges-and-why-the-ast-stays).
 
 ### 5.3 The graph, drawn
 
@@ -681,10 +701,14 @@ Per pull request, offline, once.
    node. A file changed only in imports or comments contributes no method nodes.
 5. **Prune.** For each changed method, keep every edited node, every ancestor up to the enclosing
    method declaration, and the descendants of edited nodes down to a fixed depth so that what was
-   inserted is visible. Everything else is dropped.
+   inserted is visible. Everything else is dropped. With the dependence arm on, the method's
+   dependence edges are derived first, and the retained set also keeps every statement one
+   dependence hop from a changed statement, with its subtree: a one-hop slice
+   ([5.4.4](#544-dependence-edges-and-why-the-ast-stays)).
 6. **Record the size**, and apply a bound only under the conditions in [5.4.2](#542-does-it-need-bounding-at-all).
 7. **Emit** one `method` node per changed method and one `ast` node per retained subtree node, with
-   `child_of`, `in_method` and `part_of` edges, and with line spans attached as bookkeeping.
+   `child_of`, `in_method` and `part_of` edges, `flows_to` and `controls` when the dependence arm is
+   on, and with line spans attached as bookkeeping.
 8. **Stamp the version** and store.
 
 #### 5.4.1 Pruning is deterministic
@@ -695,6 +719,13 @@ use the ancestors-and-descendants rule above instead, for one reason that matter
 community detection is stochastic, so the same pull request could produce different graphs on
 different runs, and the explanation stability experiments would then be measuring graph variance
 rather than explainer variance. A deterministic rule keeps those two apart.
+
+The counterfactual explainer adds a second, stronger reason. It edits a pull request's source and
+rebuilds the graph through this pipeline for every candidate it scores, hundreds of times per pull
+request. Its first test is that rebuilding the unedited source reproduces the stored graph exactly
+([EXPLAINABILITY.md §4](EXPLAINABILITY.md#the-incremental-rebuild)). With a stochastic pruner that
+test could never pass, and a score change after an edit could come from the pruner rather than from
+the edit.
 
 #### 5.4.2 Does it need bounding at all?
 
@@ -736,13 +767,15 @@ A pull request changing two hundred methods is not comparable to anything they m
 result licenses "do not cap a subtree", not "do not bound a pull request".
 
 **Where the cost actually binds, and it is not the predictor.** The explainer is the expensive
-consumer of graph size, for two compounding reasons. GNNExplainer allocates a node mask of shape
-`(N, F)` per node type and optimises it for on the order of a hundred steps, per predicted risk type,
-per pull request. And it cannot reuse the embedding cache, because masking changes the graph and the
-encoder must run again on the masked version
-([EXPLAINABILITY.md](EXPLAINABILITY.md#the-cost-does-not-inherit-the-loops-shortcut)). So a graph
-that is cheap to predict on can still be expensive to explain, and the binding constraint moved
-downstream when the subtree entered the graph.
+consumer of graph size, for two compounding reasons. The counterfactual explainer scores up to a few
+hundred candidate edits per flagged verdict, and each one is a rebuild of one file plus a full
+forward pass over the edited graph. And it cannot reuse the embedding cache, because every candidate
+is a different graph
+([EXPLAINABILITY.md](EXPLAINABILITY.md#the-cost-does-not-inherit-the-loops-shortcut)). The
+GNNExplainer baseline has the same problem for a different reason: it optimises a mask of shape
+`(N, F)` per node type for on the order of a hundred steps, re-encoding the masked graph each step.
+So a graph that is cheap to predict on can still be expensive to explain, and the binding constraint
+moved downstream when the subtree entered the graph.
 
 **And the real failure mode is the tail, not the mean.** Pull request size is heavy-tailed. Most are
 small, and a few are enormous refactors touching hundreds of files. Training batches graphs together
@@ -783,6 +816,66 @@ well-behaved code.
 Instead the file contributes a `method` node with a zero-filled structural vector and `parse_ok = 0`,
 and no `ast` children. The model can learn to discount it, and the parse failure rate is reported
 per project and per period rather than being absorbed silently.
+
+#### 5.4.4 Dependence edges, and why the AST stays
+
+The counterfactual explanation papers this project builds on use a program dependence graph, not an
+AST. That raises a fair question: should our code graph be a dependence graph, or a full code
+property graph, instead of an AST? The short answer is that the AST stays as the backbone, and
+dependence edges are added on top as an ablation arm (Decision 3 in
+[EXPLAINABILITY.md](EXPLAINABILITY.md#in-one-page)).
+
+**What a code property graph is.** Yamaguchi et al. (IEEE S&P 2014) merged three classic program
+representations onto the same nodes:
+
+| Layer | Nodes | Edges | What it answers |
+|---|---|---|---|
+| AST, abstract syntax tree | syntax constructs | parent to child | how the code is written |
+| CFG, control flow graph | statements | which statement can run next | in what order it runs |
+| PDG, program dependence graph | statements | data dependence (a definition reaches a use) and control dependence (a condition decides whether a statement runs) | what affects what |
+
+Devign (Zhou et al., NeurIPS 2019) used the same idea for vulnerability detection: an AST backbone
+with control-flow, data-flow and next-token edges on the same nodes.
+
+**How to get one: two routes.**
+
+| Route | How | What it costs us |
+|---|---|---|
+| **Joern** | `joern-parse` builds a code property graph from a source directory; the Java frontend `javasrc2cpg` is based on JavaParser. `joern-export --repr` with `ast`, `cfg`, `cdg`, `ddg`, `pdg`, `cpg14` or `all`, and `--format` with `dot`, `graphml`, `graphson` or `neo4jcsv`, writes it out | A JVM toolchain beside the Python pipeline, and a second parser whose nodes must be matched to our tree-sitter nodes by position, on both sides of every changed file |
+| **Our own, from the tree-sitter tree** | A statement-level control flow graph per method: sequence, branches, loops, `break`, `continue`, `return`, `throw`, with `try` approximated. Control dependence from post-dominators (Ferrante, Ottenstein and Warren, TOPLAS 1987). Data dependence by reaching definitions over local variables and parameters | The same nodes and spans we already have and no second parser. Intra-procedural, with no types and no aliasing, so approximate |
+
+We take the second route. A sample of methods is cross-checked against Joern's data dependence, and
+the disagreement is reported rather than assumed away.
+
+**Can it be pruned? Yes, by slicing.** Program slicing (Weiser, 1981) keeps the statements that can
+affect, or be affected by, a chosen statement, by following dependence edges. A one-hop slice around
+the changed statements keeps the change plus what it directly reads, guards or feeds. That extends
+the current rule naturally: the current rule keeps the syntax around a change, and the slice adds
+the behaviour around it. Each further hop grows the graph, so the node-count increase is measured
+before the arm is trained, and the hop count is an ablation row in [5.6](#56-what-this-costs-and-what-stays-uncertain).
+
+**Would it help? Probably somewhat, and it is measurable.**
+
+- Devign's own ablation: on its combined dataset, F1 69.99 with the AST alone and 73.26 with the
+  composite graph. A gain, on single C functions and vulnerabilities rather than pull requests.
+- KG-Commit's AST layer added little, but its inference was untrained graph traversal that could not
+  exploit typed structure, so that is weak evidence either way.
+- For the explainer, dependence edges make an edit's reach visible. A restored null check `controls`
+  the dereference it guards, and an insertion anchor can follow `flows_to` to where a value is used.
+
+**Why the counterfactual papers use a dependence graph, and why that does not decide it for us.**
+CFExplainer (Chu et al., ISSTA 2024) and CF-GNNExplainer delete edges. Deleting a data-dependence
+edge reads as a statement about code: "if this value did not reach this call". Deleting an AST
+parent edge reads as nothing a developer could do. So an edge-deleting method needs a dependence
+graph to be readable at all. Our explainer edits the source and rebuilds the graph
+([EXPLAINABILITY.md §4](EXPLAINABILITY.md#4-why-edits-happen-in-source-never-in-the-graph)), so it is
+readable through the source whatever the graph looks like. The choice of graph can then be made on
+predictive grounds alone.
+
+**Why not replace the AST.** Everything the explainer needs comes from it. Every `ast` node maps to
+exact source bytes on both sides, with an edit action from the tree diff, and that edit script is
+where most counterfactual candidates come from. A statement-level dependence graph would lose the
+sub-statement detail, the operators, literals and identifiers, that the token-level edits change.
 
 ### 5.5 The readout, and why depth is no longer the question
 
@@ -853,6 +946,23 @@ That is late fusion, which is a weaker form of reasoning than a heterogeneous gr
 for. Whether the interaction matters is measurable by varying `L`, and the depth axis of the readout
 study should be read as a test of that rather than as a search for the cheapest configuration.
 
+#### What per-type pooling means for counterfactuals
+
+Under this readout every node feeds the classifier directly, through its type's pool. For the
+counterfactual explainer, that decides where an edit has leverage.
+
+- An edit that changes a method's measurements, such as adding or removing a branch, moves
+  `mean(h_method)`, and moves `max(h_method)` too if that method is the most alarming one.
+- Removing one `ast` node among hundreds moves `mean(h_ast)` by a fraction of a percent. Only an edit
+  to the most extreme node moves `max(h_ast)`.
+- Deleting edges moves little, because SAGE's root term keeps every node's own features in play even
+  when all its edges are cut.
+
+So the explainer edits source and lets the rebuild change what the nodes carry, rather than deleting
+edges. The expectation that most leverage comes through method measurements and max-pooled outliers
+is measured by edit kind, in D1 of
+[EXPLAINABILITY.md §13](EXPLAINABILITY.md#13-evaluation).
+
 ### 5.6 What this costs, and what stays uncertain
 
 The design is settled. These are the things that have to be measured rather than argued.
@@ -888,11 +998,36 @@ reported per project rather than absorbed.
 | Does `L = 3` beat `L = 2` now that reachability is handled? | Depth axis of the same grid |
 | Do the readable `method` measurements still help once `ast` nodes exist? | Drop them and see |
 | Does bounding very large pull requests cost anything? | Compare unbounded against a percentile bound, on the tail only |
+| Do dependence edges help over the AST alone? | `ast` with and without `flows_to` and `controls` ([5.4.4](#544-dependence-edges-and-why-the-ast-stays)), at the same slice |
+| How far should the slice reach? | Zero, one and two dependence hops, with node counts reported beside the scores |
+| Should added files emit `ast` nodes after all? | `AST_NODES_FOR_ADDED_FILES` flipped. Scored on prediction, and on how fine the counterfactuals inside new files become. It is one flag, but a full rebuild and retrain, and on the measured sample it takes `ast` nodes from 26,351 to 301,029, 11.4 times as many |
 
-That last one deserves a note. Even if the measurements add nothing to prediction, they stay,
-because the explanation report needs them: a mask can select a subtree, but turning that selection
-into "complexity went from 4 to 9" requires the numbers to exist somewhere. Their value is
-interpretive, and the experiment measures the predictive part only.
+The measurements row deserves a note. Even if the measurements add nothing to prediction, they
+stay, because the explanation report needs them: a counterfactual is reported with what its edit
+changes in readable terms, such as "cyclomatic 9 to 10", and those numbers have to exist somewhere.
+They are also where much of an edit's leverage is expected to come from
+([5.5](#what-per-type-pooling-means-for-counterfactuals)). Their interpretive value is not what the
+experiment measures. It measures the predictive part only.
+
+### 5.7 What the counterfactual explainer needs from the graph
+
+The explainer in [EXPLAINABILITY.md](EXPLAINABILITY.md) edits a pull request's source, rebuilds the
+graph, and asks the frozen model again, hundreds of times per pull request. That puts six
+requirements on the graph pipeline, on top of the commit SHAs and the identity carry-through already
+listed under **Rebuild** in [5.6](#56-what-this-costs-and-what-stays-uncertain). None of them changes
+the model, and all are cheaper to build in now than to retrofit.
+
+| Requirement | What it means | Why |
+|---|---|---|
+| **Incremental rebuild as a pure function** | Given one file's base bytes, head bytes and path, return its `method` and `ast` nodes, edges and file features, with no database access and no global state. The same code path as the corpus build, not a second implementation | Each candidate edit is one call. A second implementation would drift from the one training used |
+| **Rebuild determinism** | The same bytes always give the same graph: deterministic pruning ([5.4.1](#541-pruning-is-deterministic)) and stable node ordering | The explainer's first test is that rebuilding the unedited source reproduces the stored graph exactly |
+| **Edit-unit export** | Per changed method, its statement-level units: kind, edit action, spans on both sides, the mapped parent and nearest mapped left sibling, and the identifiers each unit declares and uses | Removals, restorations and reverts are read straight from it, and the scope rule needs the identifiers |
+| **Spans on both sides, through the loader** | `before_span` and `after_span`, in lines and bytes, on every `ast` node, and the method's own spans, kept beside the tensors and never as features | Nothing can be placed or reported without them |
+| **A feature provenance registry** | One table in code that classes every feature as derived, changeable practice, fixed context or cosmetic | The explainer reads it to know what a rebuild must recompute and what each query may change ([EXPLAINABILITY.md §6](EXPLAINABILITY.md#6-the-edit-policy-and-the-feature-provenance-registry)) |
+| **The added-files flag fixed at build time** | `AST_NODES_FOR_ADDED_FILES` is part of the recorded graph configuration and is never changed when explaining | A model trained without `ast` nodes in new files must never be shown them. Turning the flag on means a rebuild and a retrain |
+
+With the dependence arm on, the unit export also carries each statement's `flows_to` and `controls`
+neighbours, so that insertion anchors can follow data dependence.
 
 ## 6. Labels and active learning — the objection that decides it
 
@@ -2102,7 +2237,13 @@ Each stage is independently useful and gives a go/no-go signal.
 | **3** | Add the `method` node type ([§5.2](#52-the-two-new-node-types)) with `part_of` edges. Ablate with and without, mirroring the sibling-PR ablation already in the repo. | Does a separate node beat concatenation onto `file`? |
 | **4** | Add the **4-output** multi-label head alongside the binary one, with a per-label `[batch, 4]` mask. Seed the all-zeros rows free from SZZ, then run active learning in the frozen-encoder phase B ([§6](#6-labels-and-active-learning--the-objection-that-decides-it)). Needs the label pipeline rebuilt first ([§9](#9-the-data-engineering-blocker)). | The actual project goal |
 | **4b** | **Fix the readout first** ([§5.5](#55-the-readout-and-why-depth-is-no-longer-the-question)): per-type pooling instead of root-only. Grid over readout × `L` ∈ {2,3} × mean/max. Cheap, no new graph building. | Can code nodes reach the classifier at all? Must be settled before stage 5 is interpretable |
-| **5** | Add the `ast` node type ([§5.2](#52-the-two-new-node-types)) with `child_of` and `in_method` edges, on top of the readout chosen in 4b. | Does explicit tree structure earn its size cost, and does it unlock line-level explanation? |
+| **5** | Add the `ast` node type ([§5.2](#52-the-two-new-node-types)) with `child_of` and `in_method` edges, on top of the readout chosen in 4b. | Does explicit tree structure earn its size cost, and does it let counterfactual edits be placed at statement level? |
+| **5b** | Add the dependence edges `flows_to` and `controls` and the one-hop slice ([§5.4.4](#544-dependence-edges-and-why-the-ast-stays)). Measure the node growth first, and cross-check a sample against Joern. An ablation arm against stage 5. | Does the behaviour around a change add anything to its syntax? |
+
+**The explainer has its own prerequisites.** The counterfactual explainer needs the six things in
+[§5.7](#57-what-the-counterfactual-explainer-needs-from-the-graph), most of which belong with
+stages 2 and 5 here. Its own staged plan is in
+[EXPLAINABILITY.md §14](EXPLAINABILITY.md#14-a-staged-plan).
 
 Note the progression in how much of the AST survives: stage 1 uses **no parser at all** (lizard
 metrics only), stage 2 parses and prunes but flattens the result into the existing `file` vector,
@@ -2153,6 +2294,30 @@ derived from *issue symptoms*, not from code. If a model then predicts them from
 should expect a ceiling — and you should measure the issue-text-only baseline first to know where
 that ceiling sits. Feeding the diff to the oracle is a one-line change to `build_prompt()` and a
 cheap experiment worth running before committing to a code-feature pipeline.
+
+**Which code evidence the labellers should see (Decision 5).** Code-level evidence for the
+annotators and the oracle is the right instinct, but the evidence matters. The decision is to show
+them the **fix evidence**: the lines of this PR that the later fixing commit changed, which are the
+lines SZZ blamed, and the fix diff itself, next to the issue text. That is code-level, and it is
+based on what actually went wrong. The same extraction feeds the explainer's precondition experiment
+D0 and its localisation measure D4
+([EXPLAINABILITY.md §11](EXPLAINABILITY.md#better-evidence-for-the-labels)).
+
+Static-analysis reports, such as SonarQube or PMD output, were considered and rejected as label
+evidence, for three reasons:
+
+1. **They rarely point at the defect that happened.** Error Prone, Infer and SpotBugs together missed
+   over 95 percent of 594 real Java bugs (Habib and Pradel, ASE 2018), and SonarQube violations
+   classed as bugs "were generally not fault-prone" (Lenarduzzi et al., SANER 2020).
+2. **Annotators anchor on machine output** (Berzak et al., EMNLP 2016). The labels would partly
+   encode the tool, the model would learn to imitate it, and any evaluation against those labels
+   would overstate the model.
+3. **They break the label definition.** The oracle is told to base every decision on observed
+   failures and not to speculate, and a warning is a guess about a possible failure.
+
+Static analysis is used instead as an evaluation baseline and as a candidate feature block for the
+model, where it is not circular. If annotators should ever see tool output, it is only after a blind
+label has been recorded, and training uses the blind label.
 
 **Suggested sequencing:** run stage 1 (cheap, no labels needed, informative) in parallel with
 reconstructing the label pipeline. Do not let architecture work block on labels, or labels block on
