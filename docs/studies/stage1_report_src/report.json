@@ -1,0 +1,9 @@
+{
+  "title": "Stage 1 Results: What the Inherited Model Learns",
+  "footer": "Stage 1 Results: What the Inherited Model Learns",
+  "author": "Thejitha Abeyrathna, Theekshana Wijerathne",
+  "subject": "Results of RQ1 to RQ3 of the empirical study: what the inherited PR risk model relies on, whether its counterfactuals are realistic, and whether its explanations reach the damaged files",
+  "keywords": "PR risk prediction, GNN, empirical study, counterfactual explanations, process features, defect localisation",
+  "output": "../Stage1_Results_Report.pdf",
+  "cover": true
+}
