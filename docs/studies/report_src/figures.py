@@ -10,13 +10,13 @@ def fig_concern():
     rx, rw = 615, 385
     rq = [
         ("Stage 1", "blue", "RQ1 · Reliance",
-         "How much does the current model rely on author history and size?"),
+         "How much does the current model rely on process inputs and size?"),
         ("Stage 2", "dark", "RQ4 · Code evidence",
          "Once the model sees the code, is code alone enough?"),
         ("Stage 1", "blue", "RQ2 and RQ3 · Today's explanations",
          "Are they realistic, and do they reach the damaged files?"),
         ("Stage 2", "dark", "RQ5 · Reaching the code",
-         "Do the new explanations reach the damaged lines, for new and experienced authors alike?"),
+         "Do the new explanations reach the damaged lines, equally across process profiles?"),
     ]
     hs = [d.measure(rw, t, b, tag=tg, tag_pos="right") for tg, k, t, b in rq]
     ys, y = [], 0
@@ -28,8 +28,8 @@ def fig_concern():
     qx, qw = 300, 245
     t1 = (bx[0].y + bx[1].bottom) / 2
     t2 = (bx[2].y + bx[3].bottom) / 2
-    q1t, q1b = "Input question", "Should author and history signals be model inputs at all?"
-    q2t, q2b = "Explanation question", "When a PR is flagged, does the reviewer see the damage or the author?"
+    q1t, q1b = "Input question", "Should process signals, such as author history, be model inputs at all?"
+    q2t, q2b = "Explanation question", "When a PR is flagged, does the reviewer see the damage or the process?"
     h1, h2 = d.measure(qw, q1t, q1b), d.measure(qw, q2t, q2b)
     q1 = d.box(qx, t1 - h1 / 2, qw, q1t, q1b, kind="amber")
     q2 = d.box(qx, t2 - h2 / 2, qw, q2t, q2b, kind="green")
@@ -92,53 +92,58 @@ def fig_glance():
     px, pw = 232, 580
     mx, mw = 252, 178
     rqx, rqw = 478, 296
-    s1 = [("RQ1 · Reliance", "group ablation, context swap"),
+    s1 = [("RQ1 · Reliance", "group ablation, context swap, process profiles"),
           ("RQ2 · Counterfactuals", "three edit spaces, blind rating"),
           ("RQ3 · Reaching the damage", "file rankings against the damaged files")]
     s2 = [("RQ4 · Code evidence", "four arms, with size controlled"),
-          ("RQ5 · Reaching the code", "fix replay, line-level localisation, author split")]
+          ("RQ5 · Reaching the code", "fix replay, line-level localisation, process profiles")]
+    s3 = [("RQ6 · Candidate generators", "eight ways of proposing edits, scored against the real fix")]
 
-    def stage(y0, items, title, kind, tcolor, mt, mb, mkind):
+    def stage(y0, items, title, kind, tcolor, mt, mb, mkind, stroke):
         hs = [d.measure(rqw, t, b) for t, b in items]
+        hm = d.measure(mw, mt, mb)
         top = y0 + 44
-        tot = sum(hs) + 12 * (len(hs) - 1)
+        tot = max(sum(hs) + 12 * (len(hs) - 1), hm)
         ph = 44 + tot + 18
-        d.panel(px, y0, pw, ph, kind, title, tcolor, stroke="#b9dbf0" if kind == "blue" else "#ccd4db")
-        boxes, y = [], top
+        d.panel(px, y0, pw, ph, kind, title, tcolor, stroke=stroke)
+        boxes, y = [], top + (tot - sum(hs) - 12 * (len(hs) - 1)) / 2
         for (t, b), hh in zip(items, hs):
             boxes.append(d.box(rqx, y, rqw, t, b, kind="white"))
             y += hh + 12
-        hm = d.measure(mw, mt, mb)
         m = d.box(mx, top + tot / 2 - hm / 2, mw, mt, mb, kind=mkind)
         for b in boxes:
             d.arrow(hv(m.r(), b.l(), xm=455))
         return m, boxes, (y0, y0 + ph)
 
-    m1, b1, (p1t, p1b) = stage(0, s1, "Stage 1 · the current model · starts now", "blue", BLUE_D,
-                               "Current model", "41 numbers, no code. Retrained with 5 seeds.", "blue")
-    m2, b2, (p2t, p2b) = stage(p1b + 26, s2, "Stage 2 · the extended model · after it is built",
+    m1, b1, (p1t, p1b) = stage(0, s1, "Stage 1 · the current model · done", "blue", BLUE_D,
+                               "Current model", "41 numbers, no code. Retrained with 5 seeds.", "blue",
+                               "#b9dbf0")
+    m2, b2, (p2t, p2b) = stage(p1b + 22, s2, "Stage 2 · the extended model · next",
                                "grey", INK2, "Extended model",
-                               "plus method and AST nodes, per-type readout", "white")
+                               "plus method and AST nodes, built from the real change", "white", "#ccd4db")
+    m3, b3, (p3t, p3b) = stage(p2b + 22, s3, "Stage 3 · how the engine proposes edits", "green", GREEN_D,
+                               "Explanation engine", "one search, eight sources of edits", "green", "#bfe0cc")
     # shared basis on the left
-    mid = (m1.cy + m2.cy) / 2
+    mid = (m1.cy + m3.cy) / 2
     k = d.cylinder(0, mid - 140, 190, 96, "Kafka PRs", "4,399 with file data", "grey")
-    hs_ = d.measure(190, "Time-ordered split", "frozen PR lists, shared by both stages")
-    sp = d.box(0, mid - 4, 190, "Time-ordered split", "frozen PR lists, shared by both stages", h=hs_)
+    hs_ = d.measure(190, "Time-ordered split", "frozen PR lists, shared by all three stages")
+    sp = d.box(0, mid - 4, 190, "Time-ordered split", "frozen PR lists, shared by all three stages", h=hs_)
     d.arrow([k.b(), sp.t()])
-    for m in (m1, m2):
+    for m in (m1, m2, m3):
         d.arrow(hv(sp.r(), m.l(), xm=212))
-    # answer key below stage 2
+    # answer key below stage 3, joined on a trunk to the right of the questions
     gx = rqx + rqw / 2
-    g = d.cylinder(gx - 140, p2b + 34, 280, 90, "Damaged files and lines", "the answer key for RQ3 and RQ5",
-                   "green")
-    d.arrow([(gx, g.y), (gx, b2[1].bottom)], color=GREEN, dashed=True)
+    g = d.cylinder(gx - 140, p3b + 26, 280, 84, "Damaged files and lines",
+                   "the answer key for RQ3, RQ5 and RQ6", "green")
     tx = rqx + rqw + 16
-    d.arrow([(g.right, g.cy), (tx, g.cy), (tx, b1[2].cy), (b1[2].right, b1[2].cy)], color=GREEN, dashed=True)
+    for target in (b3[0], b2[1], b1[2]):
+        d.arrow([(g.right, g.cy), (tx, g.cy), (tx, target.cy), (target.right, target.cy)],
+                color=GREEN, dashed=True)
     # decision table
     hd = d.measure(160, "Decision table", "which parts of the methodology the evidence supports")
-    dc = d.box(840, (p1t + p2b) / 2 - hd / 2, 160, "Decision table",
+    dc = d.box(840, (p1t + p3b) / 2 - hd / 2, 160, "Decision table",
                "which parts of the methodology the evidence supports", kind="dark")
-    for (a, b) in ((p1t, p1b), (p2t, p2b)):
+    for (a, b) in ((p1t, p1b), (p2t, p2b), (p3t, p3b)):
         d.arrow(hv((px + pw, (a + b) / 2), dc.l(), xm=826))
     return d.svg()
 
@@ -291,7 +296,7 @@ def fig_rq1():
     rA = d.box(520, top, 260, *ra, kind="blue", h=hh)
     rB = d.box(520, top + hh + 14, 260, *rb, kind="blue", h=hh)
     note = d.box(810, top, 174, "Runs", ["tabular models: every group, both ways",
-                                          "GNN A: 5 settings, 5 seeds each, 25 runs",
+                                          "GNN A: 7 settings, 5 seeds each, 35 runs",
                                           "GNN B: 3 settings, 15 runs"],
                  kind="line", bullets=True, h=bb.bottom - top, valign="top", ts=TS - 1, bs=NS + 0.5)
     p1b = bb.bottom + 18
@@ -302,10 +307,10 @@ def fig_rq1():
     d.arrow([bb.r(), rB.l()])
     # context swap panel
     y0 = p1b + 24
-    rowsA = [("Flagged test PR", None, "white"),
-             ("Swap the 7 author-history numbers", "5 real donors of similar size", "amber"),
+    rowsA = [("Test PR", None, "white"),
+             ("Swap process inputs", "the author's history, or every process input, from 5 donors", "amber"),
              ("Score again", "with the trained model", "white"),
-             ("Flip rate", "first-time vs experienced authors", "blue")]
+             ("Flip rate", "and error rates by process profile", "blue")]
     rowsB = [("Unflagged test PR", None, "white"),
              ("Give it a first-time author's history", "no earlier PRs", "amber"),
              ("Score again", "with the trained model", "white"),
@@ -519,7 +524,7 @@ def fig_rq5():
     sb = d.box(330, lm - hs_ / 2, 280, *sc, kind="green")
     for b in mb:
         d.arrow(hv(b.r(), sb.l(), xm=290))
-    sp = ("Split by author", "first-time against experienced authors, plus the context share on replayed PRs")
+    sp = ("Split by process profile", "six profiles from RQ1, such as first-time authors, plus the context share on replayed PRs")
     hs2 = d.measure(300, *sp)
     sp_b = d.box(684, lm - hs2 / 2, 300, *sp, kind="amber")
     d.arrow([sb.r(), sp_b.l()])
@@ -534,13 +539,14 @@ def fig_plan():
     lane_w = 92
     cw, gap = 212, 10
     cx = [lane_w + 8 + i * (cw + gap) for i in range(4)]
-    heads = ["1 · Start now", "2 · Build", "3 · Run", "4 · Report"]
-    subs = ["database only", "models and tools", "experiments", "write up"]
+    heads = ["1 · Data", "2 · Build", "3 · Run", "4 · Report"]
+    subs = ["database only", "models, tools, answer keys", "experiments", "write up"]
+    now = 1  # the column the study is in now: S9, the build
     for i, (h, s) in enumerate(zip(heads, subs)):
         x = cx[i]
-        d.rect(x, 0, cw, 46, DARK if i == 0 else BLUE_T, None, r=8)
-        d.text(x + 14, 21, h, size=TS - 0.5, weight=700, color=WHITE if i == 0 else BLUE_D)
-        d.text(x + 14, 39, s, size=NS - 0.5, color="#c9d0d8" if i == 0 else MUTED)
+        d.rect(x, 0, cw, 46, DARK if i == now else BLUE_T, None, r=8)
+        d.text(x + 14, 21, h, size=TS - 0.5, weight=700, color=WHITE if i == now else BLUE_D)
+        d.text(x + 14, 39, s, size=NS - 0.5, color="#c9d0d8" if i == now else MUTED)
         if i < 3:
             ax = x + cw + gap / 2
             d.raw(f'<path d="M{ax - 3:.1f},15 L{ax + 3:.1f},23 L{ax - 3:.1f},31" fill="none" stroke="{FAINT}" '
@@ -562,11 +568,20 @@ def fig_plan():
             [("Stage 1 report", "RQ1 to RQ3", "dark")]]),
         ("Stage 2", [
             [],
-            [("S9 · Extended model", "per-type readout, method and AST nodes; runs alongside Stage 1", "white")],
+            [("S9 · Extended model", "method and AST nodes in the builder and loader, from the real change, then training", "white")],
             [("S11 · RQ4 four arms", "with size controlled", "white"),
              ("S12 · RQ5 fix replay", "and line-level localisation", "white")],
             [("Stage 2 report", "RQ4 and RQ5", "dark")]]),
+        ("Stage 3", [
+            [],
+            [("S13 · How big real fixes are", "needs only the damaged lines", "green")],
+            [("S14 · Generators G0 to G7", "and the rename control", "white"),
+             ("S15 · LLM pilot, then the LLM arm", "hosted, with a local 7B check", "white"),
+             ("S16 · Closeness to the fix", "and the blind rating", "white")],
+            [("Stage 3 report", "RQ6", "dark")]]),
     ]
+    tint = {"Stage 1": BLUE_TT, "Stage 3": "#f3faf6"}
+    caps_color = {"Stage 1": BLUE_D, "Stage 3": GREEN_D}
     y = 60
     for lname, cells in lanes:
         heights = []
@@ -574,8 +589,10 @@ def fig_plan():
             hh = sum(d.measure(cw - 16, t, note=n, ts=TS - 1.5, ns=NS - 0.5, py=8, px=11) for t, n, k in cell)
             heights.append(hh + 8 * max(len(cell) - 1, 0))
         lh = max(heights) + 24
-        d.rect(0, y, 1000, lh, GREY_T if lname != "Stage 1" else BLUE_TT, None, r=10, layer="panel")
-        d.caps(14, y + 26, lname, color=BLUE_D if lname == "Stage 1" else INK2, layer="panel")
+        d.rect(0, y, 1000, lh, tint.get(lname, GREY_T), None, r=10, layer="panel")
+        d.caps(14, y + 26, lname, color=caps_color.get(lname, INK2), layer="panel")
+        if lname == "Stage 1":
+            d.pill(14, y + 38, "done", "green", layer="panel")
         for i, cell in enumerate(cells):
             yy = y + 12
             for t, n, k in cell:
@@ -585,6 +602,121 @@ def fig_plan():
                           dashed=dashed, sw=1.2)
                 yy = b.bottom + 8
         y += lh + 10
+    return d.svg()
+
+
+# --------------------------------------------------------------------------- 12
+def _partly(d, cx, cy, r, color):
+    """A ring with its right half filled: the technique meets the need in part."""
+    d.circle(cx, cy, r, WHITE, color, sw=1.6)
+    d.raw(f'<path d="M{cx:.1f},{cy - r + 0.8:.1f} A{r - 0.8:.1f},{r - 0.8:.1f} 0 0,1 {cx:.1f},{cy + r - 0.8:.1f} Z" '
+          f'fill="{color}"/>')
+
+
+def _mark(d, v, cx, cy, color=GREEN):
+    if v == 2:
+        d.circle(cx, cy, 10, color)
+    elif v == 1:
+        _partly(d, cx, cy, 10, color)
+    else:
+        d.circle(cx, cy, 9, WHITE, LINE, sw=1.6)
+
+
+def fig_lit():
+    d = Diagram()
+    cols = ["Edits code", "Repeatable", "Small edits", "Adds new code", "Needs no GPU"]
+    x0, cw = 318, 94
+    cx = [x0 + cw / 2 + i * cw for i in range(len(cols))]
+    a, b = x0 + 6, x0 + len(cols) * cw - 6
+    d.caps((a + b) / 2, 14, "What our case needs", color=GREEN_D, anchor="middle")
+    d.rect(a, 22, b - a, 3, GREEN, r=1.5)
+    for i, c in enumerate(cols):
+        for j, s in enumerate(wrap(c, cw - 8, NS)):
+            d.text(cx[i], 48 + j * 18, s, size=NS, weight=600, color=INK2, anchor="middle")
+    rx = x0 + len(cols) * cw + 18
+    d.text(rx, 48, "In RQ6", size=NS, weight=600, color=INK2)
+    rows = [
+        ("Undo part of the change", [2, 2, 2, 0, 2], "G1"),
+        ("Mutation operators", [2, 2, 2, 0, 2], "G2"),
+        ("Fix templates", [2, 2, 2, 2, 2], "G7, new"),
+        ("Masked language model", [2, 2, 2, 1, 1], "G4, and the rename control"),
+        ("Fill in the middle", [2, 2, 2, 2, 0], "G3"),
+        ("Edits learned from fixes", [2, 2, 2, 1, 0], "not adopted"),
+        ("Instruction-following LLM", [2, 1, 0, 2, 1], "G5"),
+        ("LLM-written counterfactuals", [1, 1, 0, 2, 1], "evidence for H6"),
+        ("Graph-space counterfactuals", [0, 1, 2, 0, 2], "baselines only"),
+        ("Plans on metrics", [0, 1, 2, 0, 2], "how closeness is measured"),
+    ]
+    y, rh = 84, 40
+    for k, (name, marks, use) in enumerate(rows):
+        new = name == "Fix templates"
+        fill = "#f3faf6" if new else (GREY_T if k % 2 == 0 else WHITE)
+        d.rect(0, y, 1000, rh, fill, GREEN if new else None, sw=1, r=8)
+        d.text(16, y + rh / 2 + 6, name, size=TS - 1, weight=600, color=INK)
+        for i, v in enumerate(marks):
+            _mark(d, v, cx[i], y + rh / 2)
+        ul = wrap(use, 1000 - rx - 8, NS)
+        uy = y + rh / 2 - (len(ul) - 1) * 9 + 5
+        for s in ul:
+            d.text(rx, uy, s, size=NS, color=GREEN_D if new else INK2, weight=700 if new else 400)
+            uy += 18
+        y += rh + 5
+    # legend
+    y += 14
+    lx = 16
+    for v, t in ((2, "yes"), (1, "in part"), (0, "no")):
+        _mark(d, v, lx + 10, y + 8)
+        d.text(lx + 28, y + 14, t, size=NS, color=INK2)
+        lx += 28 + tw(t, NS) + 30
+    d.text(lx + 6, y + 14, "Repeatable: the same PR always gives the same candidates (rule R8).",
+           size=NS, color=MUTED, italic=True)
+    return d.svg()
+
+
+# --------------------------------------------------------------------------- 13
+def fig_rq6():
+    d = Diagram()
+    gens = [
+        ("G0 Random", "baseline", "grey"),
+        ("G1 Undo", "part of the PR's change", "white"),
+        ("G2 Mutate", "operators and literals", "white"),
+        ("G3 Fill in the middle", "a small code model", "white"),
+        ("G4 Masked model", "single tokens", "white"),
+        ("G5 LLM with context", "and a factual explanation", "white"),
+        ("G6 The engine", "G1 to G3, as in RQ5", "blue"),
+        ("G7 Fix templates", "from program repair, new", "green"),
+    ]
+    gx0, gw, gcol = 170, 184, 14
+    hs = [d.measure(gw, t, note=n, ts=TS - 1, ns=NS, py=8, px=12) for t, n, k in gens]
+    h = max(hs)
+    top = 44
+    boxes = []
+    for i, (t, n, k) in enumerate(gens):
+        col, row = i // 4, i % 4
+        x = gx0 + 16 + col * (gw + gcol)
+        yy = top + row * (h + 10)
+        boxes.append(d.box(x, yy, gw, t, note=n, kind=k, h=h, ts=TS - 1, py=8, px=12))
+    pb = boxes[3].bottom + 16
+    pw = 2 * gw + gcol + 32
+    panel = d.panel(gx0, 0, pw, pb, "white", "Candidate generators", INK2, stroke=LINE)
+    mid = pb / 2 + 12
+    pr_t, pr_b = "Flagged PR", "from the test split"
+    hp = d.measure(140, pr_t, pr_b)
+    pr = d.box(0, mid - hp / 2, 140, pr_t, pr_b, kind="blue")
+    d.arrow([pr.r(), (gx0, pr.cy)])
+    st, sb = "Same search, same checks", "rebuild every edit, score with the frozen model"
+    sx = gx0 + pw + 30
+    sw_ = 166
+    hs_ = d.measure(sw_, st, sb)
+    s = d.box(sx, mid - hs_ / 2, sw_, st, sb)
+    d.arrow([(gx0 + pw, s.cy), s.l()])
+    ot = "Measures"
+    ob = "success, edit size, closeness to the real fix, rename control, rating, cost"
+    ox = sx + sw_ + 28
+    ow = 1000 - ox
+    ho = d.measure(ow, ot, ob)
+    o = d.box(ox, mid - ho / 2, ow, ot, ob, kind="green")
+    d.arrow([s.r(), o.l()])
     return d.svg()
 
 
@@ -600,6 +732,8 @@ FIGURES = {
     "rq3": fig_rq3,
     "rq4": fig_rq4,
     "rq5": fig_rq5,
+    "lit": fig_lit,
+    "rq6": fig_rq6,
     "plan": fig_plan,
 }
 
