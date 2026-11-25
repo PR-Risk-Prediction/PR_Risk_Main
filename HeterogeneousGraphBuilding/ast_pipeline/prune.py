@@ -39,6 +39,11 @@ CHANGE_MODIFIED = "modified"
 CHANGE_DELETED = "deleted"
 CHANGE_RENAMED = "renamed"
 
+# An edit to a comment alone does not make a method changed. A file changed only in
+# comments contributes no method nodes (docs/design/EXTENDING_THE_GNN.md section 5.4,
+# step 4). Comments inside a retained region still come along as context.
+COMMENT_KINDS = frozenset({"line_comment", "block_comment"})
+
 
 # ---------------------------------------------------------------------------
 # Whether a wholly new file contributes `ast` nodes as well as `method` nodes.
@@ -209,22 +214,48 @@ def _ancestors_within(node, stop_node) -> List:
     return chain
 
 
-def _owner_of(node, methods: Sequence[MethodDecl]) -> MethodDecl:
-    """Smallest method whose byte span contains ``node``, else the file scope."""
-    best: Optional[MethodDecl] = None
-    for method in methods:
-        if method.is_file_scope:
-            continue
-        if (
-            method.span.start_byte <= node.start_byte
-            and node.end_byte <= method.span.end_byte
-        ):
-            if best is None or (
-                method.span.end_byte - method.span.start_byte
-                < best.span.end_byte - best.span.start_byte
-            ):
-                best = method
-    return best if best is not None else methods[-1]
+def _owners(
+    nodes: Sequence, at: Dict[int, int], methods: Sequence[MethodDecl]
+) -> Tuple[List[int], Dict[int, Optional[int]]]:
+    """
+    For one side of the diff: which method owns each node, and which method encloses each method.
+
+    A node's owner is the innermost method declaration it sits in, or the file scope. A method
+    declaration owns itself. ``enclosing`` maps a method's position to the position of the method
+    around it, and the file scope to None. One pass in pre-order, where every parent comes before
+    its children, replaces a span scan per node.
+    """
+    if not methods:
+        return [], {}
+    scope = next((i for i, m in enumerate(methods) if m.is_file_scope), len(methods) - 1)
+    decl_pos = {m.node.id: i for i, m in enumerate(methods) if not m.is_file_scope}
+    owner: List[int] = [scope] * len(nodes)
+    enclosing: Dict[int, Optional[int]] = {scope: None}
+    for i, node in enumerate(nodes):
+        parent = node.parent
+        while parent is not None and parent.id not in at:
+            parent = parent.parent
+        parent_owner = owner[at[parent.id]] if parent is not None else scope
+        pos = decl_pos.get(node.id)
+        if pos is not None:
+            owner[i] = pos
+            enclosing[pos] = parent_owner
+        else:
+            owner[i] = parent_owner
+    return owner, enclosing
+
+
+def _home(
+    index: int,
+    owner: Sequence[int],
+    enclosing: Dict[int, Optional[int]],
+    bucketed: Dict[int, Tuple[Optional[int], Optional[int]]],
+) -> Optional[Tuple[Optional[int], Optional[int]]]:
+    """The bucket a node belongs to: the innermost method on its chain that changed itself."""
+    pos: Optional[int] = owner[index]
+    while pos is not None and pos not in bucketed:
+        pos = enclosing.get(pos)
+    return bucketed.get(pos) if pos is not None else None
 
 
 def _pair_methods(
@@ -339,8 +370,8 @@ def prune_file(
     after_to_before, before_to_after = _pair_methods(
         diff, after_methods, before_methods, after_at, before_at
     )
-    after_pos = {m.node.id: i for i, m in enumerate(after_methods)}
-    before_pos = {m.node.id: i for i, m in enumerate(before_methods)}
+    after_owner, after_enclosing = _owners(after_nodes, after_at, after_methods)
+    before_owner, before_enclosing = _owners(before_nodes, before_at, before_methods)
 
     # ---------------------------------------------------------------- group
     # (after method position, before method position) -> retained indices
@@ -364,8 +395,10 @@ def prune_file(
         if action is EditAction.UNCHANGED:
             continue
         node = after_nodes[index]
-        method_after = _owner_of(node, after_methods)
-        a_pos = after_pos[method_after.node.id]
+        if node.type in COMMENT_KINDS:
+            continue
+        a_pos = after_owner[index]
+        method_after = after_methods[a_pos]
         entry = bucket_for(a_pos, after_to_before.get(a_pos))
 
         for ancestor in _ancestors_within(node, method_after.node):
@@ -382,8 +415,10 @@ def prune_file(
         if action is not EditAction.DELETED:
             continue
         node = before_nodes[index]
-        method_before = _owner_of(node, before_methods)
-        b_pos = before_pos[method_before.node.id]
+        if node.type in COMMENT_KINDS:
+            continue
+        b_pos = before_owner[index]
+        method_before = before_methods[b_pos]
         entry = bucket_for(before_to_after.get(b_pos), b_pos)
 
         for ancestor in _ancestors_within(node, method_before.node):
@@ -395,14 +430,37 @@ def prune_file(
             if di is not None:
                 entry["before_idx"].add(di)
 
+    # Each node belongs to exactly one method: the innermost method on its chain that
+    # changed itself. Descendants of a changed node can reach into a nested method, a
+    # method of an inserted class for example, which has a bucket of its own. Before this
+    # step those nodes were emitted twice, once in each bucket. A nested method that did
+    # not change is absorbed by the changed method around it.
+    after_bucketed = {key[0]: key for key in buckets if key[0] is not None}
+    before_bucketed = {key[1]: key for key in buckets if key[1] is not None}
+    for key in sorted(buckets, key=lambda k: (k[0] is None, k[0] or 0, k[1] is None, k[1] or 0)):
+        entry = buckets[key]
+        for side, owner, enclosing, bucketed in (
+            ("after_idx", after_owner, after_enclosing, after_bucketed),
+            ("before_idx", before_owner, before_enclosing, before_bucketed),
+        ):
+            for index in sorted(entry[side]):
+                target = _home(index, owner, enclosing, bucketed)
+                if target is not None and target != key:
+                    entry[side].discard(index)
+                    buckets[target][side].add(index)
+
     # A deleted node's ancestors usually survived: the statement went, the block
     # and the method did not. Those ancestors are mapped, so they are emitted
     # once, from the after side, and the deleted node hangs beneath them.
-    # Without this the deleted fragment was kept with no parent above it.
-    for entry in buckets.values():
+    # Without this the deleted fragment was kept with no parent above it. When the
+    # after-side counterpart belongs to another method, the node is emitted from the
+    # before side instead, so no node is emitted twice.
+    for key, entry in buckets.items():
         for bi in entry["before_idx"]:
             if bi in reverse:
-                entry["after_idx"].add(reverse[bi])
+                target = _home(reverse[bi], after_owner, after_enclosing, after_bucketed)
+                if target is None or target == key:
+                    entry["after_idx"].add(reverse[bi])
 
     # ---------------------------------------------------------------- emit
     for entry in buckets.values():
@@ -435,15 +493,15 @@ def prune_file(
                     after_span=span_of(node),
                     before_span=span_of(before_nodes[bi]) if bi is not None else None,
                     depth=_depth(node),
-                    n_children=sum(1 for c in node.children if c.is_named),
+                    n_children=_named_children(node),
                     sibling_index=_sibling_index(node),
                     subtree_size=sum(1 for _ in iter_named(node)),
-                    is_leaf=node.child_count == 0,
+                    is_leaf=_named_children(node) == 0,
                 )
             )
 
         for bi in sorted(entry["before_idx"]):
-            if bi in reverse:
+            if bi in reverse and reverse[bi] in entry["after_idx"]:
                 continue  # already emitted from the after side
             node = before_nodes[bi]
             local[("before", bi)] = len(method.nodes)
@@ -456,10 +514,10 @@ def prune_file(
                     after_span=None,
                     before_span=span_of(node),
                     depth=_depth(node),
-                    n_children=sum(1 for c in node.children if c.is_named),
+                    n_children=_named_children(node),
                     sibling_index=_sibling_index(node),
                     subtree_size=sum(1 for _ in iter_named(node)),
-                    is_leaf=node.child_count == 0,
+                    is_leaf=_named_children(node) == 0,
                 )
             )
 
@@ -524,14 +582,27 @@ def _methods_only_for_added_file(
     return out
 
 
+def _simple_name(decl: MethodDecl) -> str:
+    """The method's own name, without the type it sits in."""
+    return decl.name.rsplit(".", 1)[-1]
+
+
 def _change_kind(entry: Dict) -> str:
+    """
+    Compares simple names: renaming a class does not rename every method in it. A constructor
+    takes its class's name, so a class rename still marks its changed constructors renamed.
+    """
     if entry["after"] is None:
         return CHANGE_DELETED
     if entry["before"] is None:
         return CHANGE_ADDED
-    if entry["after"].name != entry["before"].name:
+    if _simple_name(entry["after"]) != _simple_name(entry["before"]):
         return CHANGE_RENAMED
     return CHANGE_MODIFIED
+
+
+def _named_children(node) -> int:
+    return sum(1 for c in node.children if c.is_named)
 
 
 def _build_index(nodes: Sequence) -> Dict[int, int]:
