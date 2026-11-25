@@ -1,0 +1,35 @@
+{
+ "digest": "c1ba9a9e2c931bb8bffe57672cd8b7bd4d9922f78dacb9bf0ead4f1eda555b5f",
+ "summary": {
+  "edges": {
+   "author|authored|commit": 3,
+   "author|created|pr": 1,
+   "commit|belongs_to|pr": 3,
+   "commit|rev_authored|author": 3,
+   "commit|rev_modified_by|file": 5,
+   "file|modified_by|commit": 5,
+   "file|relates_to|file": 2,
+   "pr|rev_belongs_to|commit": 3,
+   "pr|rev_created|author": 1,
+   "pr|similar_to|pr": 0
+  },
+  "filenames": [
+   "src/main/java/A.java",
+   "src/test/java/ATest.java",
+   "src/main/java/C.java",
+   "docs/old.md"
+  ],
+  "graph_version": "5.0-bidirectional-bottom-up-expanded-related-prs",
+  "identifiers": [
+   "alice@example.org",
+   "bob@example.org"
+  ],
+  "label": 1,
+  "nodes": {
+   "author": 2,
+   "commit": 3,
+   "file": 4,
+   "pr": 1
+  }
+ }
+}
