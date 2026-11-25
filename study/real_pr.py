@@ -67,6 +67,15 @@ for _p in (BUILDING / "graph_building", BUILDING):
 
 from author_extractor import AuthorFeatureExtractor  # noqa: E402
 from build_hetero_graph_bottom_up import build_heterogeneous_graph_bottom_up  # noqa: E402
+# The real change and the document helpers live in the main pipeline since S9, so that graph builds
+# and the study share one implementation. These names are re-exported for the study scripts.
+from ast_pipeline.source_provider import (  # noqa: E402,F401
+    RECORDED_COMMITS_CAP, STATUS, ChangedFile, PRClone, Unresolved)
+from pr_documents import CollectionNames, iter_pr_documents  # noqa: E402
+from real_change import (  # noqa: E402,F401
+    UNION_FIELDS, aggregate_files, commit_names, commit_only as _commit_only,
+    commit_without as _commit_without, coverage as _coverage, names_by_file as _names_by_file,
+    names_of as _names_of, rename_links, row_lines as _lines, union_matches)
 
 use_training_modules()
 from data_utils import PRGraphDataset  # noqa: E402
@@ -79,16 +88,8 @@ GRAPHQL_FILES = 100
 PR_NUMBERS = ("total_churn", "num_commits", "test_inclusion", "test_churn", "test_files_count",
               "test_to_src_ratio", "src_churn", "src_files_count")
 
-# git's status letters in GitHub's words
-STATUS = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "C": "copied", "T": "modified"}
-
-# The collector stored at most 100 commits per PR, so longer PRs have a cut-off commit list (and a stored
-# commit count of 100).
-RECORDED_COMMITS_CAP = 100
-
-
-class Unresolved(RuntimeError):
-    """The PR's real change cannot be read from the clone."""
+KAFKA_COLLECTIONS = CollectionNames(ml="ML_Features_apache_kafka", files="PRs_With_Files_apache_kafka",
+                                    prs="PRs_apache_kafka")
 
 
 def is_test_file(filename: str) -> bool:
@@ -118,106 +119,11 @@ def is_test_file(filename: str) -> bool:
 # The real change, from the local clone
 # ---------------------------------------------------------------------------
 
-@dataclass(frozen=True)
-class ChangedFile:
-    path: str
-    status: str                 # added, modified, removed, renamed, copied
-    additions: int
-    deletions: int
-    old_path: Optional[str] = None
-
-    @property
-    def churn(self) -> int:
-        return self.additions + self.deletions
-
-
-class Clone:
-    """Read-only access to the local clone."""
+class Clone(PRClone):
+    """Read-only access to the local Kafka clone. The git logic is ast_pipeline.source_provider.PRClone."""
 
     def __init__(self, path=CLONE):
-        self.path = str(path)
-        if not os.path.isdir(os.path.join(self.path, ".git")):
-            raise Unresolved(f"No git clone at {self.path}. See tools/fetch_pr_refs.py.")
-
-    def git(self, *args: str, timeout: int = 300) -> Optional[str]:
-        proc = subprocess.run(["git", "-C", self.path, *args], capture_output=True, timeout=timeout)
-        return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
-
-    def anchors(self, pr_number: int, commit_shas: Sequence[str]) -> Tuple[str, str]:
-        """(base, head) of the PR's real change, or Unresolved with the reason."""
-        head = (self.git("rev-parse", "--verify", "--quiet", f"{PR_REF}/{pr_number}^{{commit}}") or "").strip()
-        if not head:
-            raise Unresolved("no head ref in the clone")
-        own = [s for s in dict.fromkeys(commit_shas) if s]
-        if not own:
-            raise Unresolved("no commits recorded")
-        parents = set()
-        for i in range(0, len(own), 400):                 # Windows limits the command-line length
-            out = self.git("rev-list", "--parents", "--no-walk", *own[i:i + 400])
-            if out is None:
-                raise Unresolved("recorded commits are not in the clone")
-            parents.update(p for line in out.splitlines() for p in line.split()[1:])
-        outside = sorted(parents - set(own))
-        if not outside:
-            raise Unresolved("no commit outside the PR")
-        tips = outside if len(outside) == 1 else (self.git("merge-base", "--independent", *outside) or "").split()
-        if len(tips) != 1:
-            raise Unresolved(f"{len(tips)} unrelated base commits")
-        base = tips[0]
-        count = int((self.git("rev-list", "--count", f"{base}..{head}") or "-1").strip())
-        if count != len(own):
-            if len(own) == RECORDED_COMMITS_CAP and count > len(own):
-                raise Unresolved("the recorded commit list stops at 100")
-            raise Unresolved(f"head has {count} commits on top of the base, the record {len(own)}")
-        return base, head
-
-    def real_change(self, base: str, head: str) -> List[ChangedFile]:
-        """The PR's changed files in git's order (GitHub lists them the same way). Binary files count 0 lines."""
-        status = self._fields(self.git("diff", "--name-status", "-M", "-z", base, head))
-        counts = self._fields(self.git("diff", "--numstat", "-M", "-z", base, head))
-        files, i, j = [], 0, 0
-        while i < len(status):
-            letter = status[i][0]
-            if letter in "RC":
-                old, path, i = status[i + 1], status[i + 2], i + 3
-            else:
-                old, path, i = None, status[i + 1], i + 2
-            add, dele, rest = counts[j].split("\t", 2)
-            if rest == "":                                  # renames list the old and new path next
-                j += 3
-            else:
-                j += 1
-            files.append(ChangedFile(path=path, status=STATUS.get(letter, "modified"),
-                                     additions=0 if add == "-" else int(add),
-                                     deletions=0 if dele == "-" else int(dele), old_path=old))
-        return files
-
-    def merge_commits(self, base: str, head: str) -> frozenset:
-        """Merge commits in the PR branch, such as merges of the base branch into it."""
-        return frozenset((self.git("rev-list", "--merges", f"{base}..{head}") or "").split())
-
-    def renames(self, base: str, head: str) -> Tuple[Tuple[str, str], ...]:
-        """(old path, new path) of every rename made by the PR's own commits (merge commits left out)."""
-        fields = self._fields(self.git("log", "--no-merges", "-M", "--diff-filter=R", "--name-status", "-z",
-                                       "--format=", f"{base}..{head}"))
-        pairs, i = [], 0
-        while i < len(fields):
-            if re.fullmatch(r"R\d*", fields[i].strip()) and i + 2 < len(fields):
-                pairs.append((fields[i + 1], fields[i + 2]))
-                i += 3
-            else:
-                i += 1
-        return tuple(dict.fromkeys(pairs))
-
-    def changes_files(self, sha: str) -> bool:
-        """Does the commit change any file against its first parent?"""
-        return bool((self.git("diff", "--name-only", f"{sha}^", sha) or "").strip())
-
-    @staticmethod
-    def _fields(out: Optional[str]) -> List[str]:
-        if out is None:
-            raise Unresolved("git diff failed")
-        return [f for f in out.split("\0") if f != ""]
+        super().__init__(path)
 
 
 def pr_numbers(files: Sequence[ChangedFile], n_commits: int) -> Dict[str, object]:
@@ -285,151 +191,50 @@ def load_records(db, clone: Clone, prs: Iterable[int], batch: int = 200,
     and ML_Features have no index on pr_number. Patches are left out unless asked for (model A does
     not use them).
     """
-    prs = list(prs)
-    raw_projection = None if patches else RAW_PROJECTION
-    for i in range(0, len(prs), batch):
-        chunk = prs[i:i + batch]
-        ml = {d["pr_number"]: d for d in db.ML_Features_apache_kafka.find({"pr_number": {"$in": chunk}}, ML_PROJECTION)}
-        raw = {d["pr_number"]: d for d in db.PRs_With_Files_apache_kafka.find({"pr_number": {"$in": chunk}}, raw_projection)}
-        shas = {d["pr_number"]: [c.get("sha") for c in d.get("commits") or []]
-                for d in db.PRs_apache_kafka.find({"pr_number": {"$in": chunk}}, {"pr_number": 1, "commits.sha": 1})}
-        for n in chunk:
-            if n not in ml or n not in raw or n not in shas:
-                yield n, None, "missing document"
-                continue
-            try:
-                base, head = clone.anchors(n, shas[n])
-                changed = clone.real_change(base, head)
-                merges = clone.merge_commits(base, head)
-                renames = clone.renames(base, head)
-            except Unresolved as e:
-                yield n, None, str(e)
-                continue
-            if not changed:
-                yield n, None, "empty real change"
-                continue
-            recorded = {c.get("sha") for c in raw[n].get("commits") or []}
-            unrecorded = tuple(s for s in dict.fromkeys(shas[n]) if s and s not in recorded)
-            # A missing merge commit only leaves base-branch files out of the graph, and a split keeps
-            # merge commits whole, so only the PR's own commits count as lost.
-            lost = tuple(s for s in unrecorded if s not in merges and clone.changes_files(s))
-            yield n, PRRecord(pr_number=n, ml=ml[n], raw=raw[n], changed=changed, n_commits=len(shas[n]),
-                              base=base, head=head, merges=merges, renames=renames, unrecorded=unrecorded,
-                              lost=lost), "ok"
+    for n, docs, reason in iter_pr_documents(db, prs, KAFKA_COLLECTIONS, batch=batch, patches=patches):
+        if docs is None:
+            yield n, None, reason
+            continue
+        shas = docs.commit_shas
+        try:
+            base, head = clone.anchors(n, shas)
+            changed = clone.real_change(base, head)
+            merges = clone.merge_commits(base, head)
+            renames = clone.renames(base, head)
+        except Unresolved as e:
+            yield n, None, str(e)
+            continue
+        if not changed:
+            yield n, None, "empty real change"
+            continue
+        recorded = {c.get("sha") for c in docs.raw.get("commits") or []}
+        unrecorded = tuple(s for s in dict.fromkeys(shas) if s and s not in recorded)
+        # A missing merge commit only leaves base-branch files out of the graph, and a split keeps
+        # merge commits whole, so only the PR's own commits count as lost.
+        lost = tuple(s for s in unrecorded if s not in merges and clone.changes_files(s))
+        yield n, PRRecord(pr_number=n, ml=docs.ml, raw=docs.raw, changed=changed, n_commits=len(shas),
+                          base=base, head=head, merges=merges, renames=renames, unrecorded=unrecorded,
+                          lost=lost), "ok"
 
 
 def _links(rec: PRRecord) -> List[Tuple[str, str]]:
-    """(old, new) name pairs inside the PR: renames in the stored rows (previous_filename, which the Kafka
-    rows lack, KNOWN_ISSUES.md issue 26) and renames by the PR's own commits, read from the clone."""
-    links = {(f.get("previous_filename"), f.get("filename")) for c in rec.raw.get("commits") or []
-             for f in c.get("files") or [] if f.get("previous_filename")}
-    links.update(rec.renames)
-    return sorted(links)
-
-
-def _names_of(moved: Sequence[ChangedFile], keep_paths: set, links: Sequence[Tuple[str, str]]) -> set:
-    """
-    The names the moved files have in the PR's commits: their path, their old path, and every name a
-    rename inside the PR links to them (a file renamed and then deleted is stored under its new name,
-    while the real change lists it under its old one). A path of another file of the real change is
-    never taken.
-    """
-    names = {f.path for f in moved} | {f.old_path for f in moved if f.old_path}
-    changed = True
-    while changed:
-        changed = False
-        for old, new in links:
-            for have, other in ((new, old), (old, new)):
-                if have in names and other and other not in names and other not in keep_paths:
-                    names.add(other)
-                    changed = True
-    return names
+    """(old, new) name pairs inside the PR (graph_building/real_change.py, rename_links)."""
+    return rename_links(rec.raw, rec.renames)
 
 
 def names_by_file(rec: PRRecord) -> Dict[str, set]:
     """For each file of the real change, the names its entries have in the PR's commits."""
-    links = _links(rec)
-    paths = {f.path for f in rec.changed}
-    return {f.path: _names_of([f], paths - {f.path}, links) for f in rec.changed}
+    return _names_by_file(rec.changed, rec.raw, rec.renames)
 
 
 def _commit_names(rec: PRRecord) -> Tuple[set, set]:
     """File names in the PR's stored commits: (in commits other than merge commits, in merge commits)."""
-    own, merge = set(), set()
-    for c in rec.raw.get("commits") or []:
-        (merge if c.get("sha") in rec.merges else own).update(f.get("filename") for f in c.get("files") or [])
-    return own, merge
+    return commit_names(rec.raw, rec.merges)
 
 
 def coverage(rec: PRRecord, by_file: Optional[Dict[str, set]] = None) -> Dict[str, str]:
-    """
-    For each file of the real change: "own" if a stored commit other than a merge commit changes it, so it
-    can be moved out; "merge only" if only merge commits do; "absent" if no stored commit does, so the
-    graph has no node for it.
-    """
-    by_file = names_by_file(rec) if by_file is None else by_file
-    own, merge = _commit_names(rec)
-    return {path: "own" if names & own else ("merge only" if names & merge else "absent")
-            for path, names in by_file.items()}
-
-
-UNION_FIELDS = ("filename", "status", "additions", "deletions", "changes", "previous_filename")
-
-
-def aggregate_files(commits: Sequence[dict]) -> List[dict]:
-    """
-    The PR-level file list of PRs_With_Files from its commits, as the stored one was built: one entry
-    per file name in order of first appearance, taken from the first commit that touched the file, with
-    the line counts summed over every commit that touched it.
-
-    That is the previous team's prepare_prs_with_files.py (commit df3cc76). The later fix that takes the
-    last commit's entry instead (KNOWN_ISSUES.md issue 24, 22 September 2026) came after the Kafka data
-    was collected (8 August 2026), so the stored lists, and the graphs the model was trained on, follow
-    the original. s4_reproduce.py checks this for every PR (union_matches).
-    """
-    out: Dict[str, dict] = {}
-    for c in commits:
-        for f in c.get("files") or []:
-            name = f.get("filename")
-            if name not in out:
-                out[name] = dict(f)
-                continue
-            entry = out[name]
-            for k in ("additions", "deletions", "changes"):
-                entry[k] = entry.get(k, 0) + f.get(k, 0)
-    return list(out.values())
-
-
-def union_matches(raw: dict) -> bool:
-    """Does aggregate_files() rebuild the stored PR-level file list from the stored commits?"""
-    rebuilt, stored = aggregate_files(raw.get("commits") or []), raw.get("files") or []
-    return len(rebuilt) == len(stored) and all(
-        all(a.get(k) == b.get(k) for k in UNION_FIELDS) for a, b in zip(rebuilt, stored))
-
-
-def _lines(f: dict) -> Tuple[int, int, int]:
-    a, d = int(f.get("additions") or 0), int(f.get("deletions") or 0)
-    return a, d, int(f.get("changes") if f.get("changes") is not None else a + d)
-
-
-def _commit_without(c: dict, keep: List[dict], out: List[dict]) -> dict:
-    """The commit as it would be without the moved files: their lines come off its totals."""
-    new = dict(c)
-    new["files"] = keep
-    a, d, t = (sum(x) for x in zip(*(_lines(f) for f in out))) if out else (0, 0, 0)
-    for key, minus in (("additions", a), ("deletions", d), ("total", t)):
-        if key in c:
-            new[key] = max(0, int(c[key] or 0) - minus)
-    return new
-
-
-def _commit_only(c: dict, out: List[dict]) -> dict:
-    """The part of the commit that moves: only the moved files, with their own line counts."""
-    new = dict(c)
-    new["files"] = out
-    a, d, t = (sum(x) for x in zip(*(_lines(f) for f in out)))
-    new["additions"], new["deletions"], new["total"] = a, d, t
-    return new
+    """For each file of the real change: "own", "merge only" or "absent" (graph_building/real_change.py)."""
+    return _coverage(rec.changed, rec.raw, rec.merges, rec.renames, by_file)
 
 
 def _with_numbers(ml: dict, files: Sequence[ChangedFile], n_commits: int) -> dict:
