@@ -24,6 +24,7 @@ SUITES = [
     ("ast_pipeline", HERE / "ast_pipeline" / "tests", HERE),
     ("graph_building", HERE / "graph_building" / "tests", HERE / "graph_building" / "tests"),
     ("graph_training", HERE / "graph_training" / "tests", HERE / "graph_training" / "tests"),
+    ("graph_visualization", HERE / "graph_visualization" / "tests", HERE / "graph_visualization" / "tests"),
     ("study", REPO / "study" / "tests", REPO / "study" / "tests"),
 ]
 
