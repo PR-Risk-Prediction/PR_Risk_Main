@@ -44,6 +44,8 @@ from real_change import aggregate_files
 OWNER, REPO_NAME = fixtures.OWNER, fixtures.REPO_NAME
 FILE_COMMIT = ("file", "modified_by", "commit")
 BIG_B = "class B {\n" + "".join(f"  int f{i}() {{ return {i}; }}\n" for i in range(20)) + "}\n"
+# Enough shared lines for git to call a port from Scala to Java a rename, as a licence header does in Kafka.
+PORT_HEADER = "".join(f"// line {i} of a licence header that both files carry\n" for i in range(30))
 PEOPLE = {"alice": ("Alice", "alice@example.org"), "bob": ("Bob", "bob@example.org")}
 
 
@@ -82,6 +84,7 @@ class Clone:
         write(r, "B.java", BIG_B)
         write(r, "E.java", "class E {\n  String h(String s) { return s.trim(); }\n}\n")
         write(r, "README.md", "# Test\n")
+        write(r, "H.scala", PORT_HEADER + "class H(message: String) extends RuntimeException(message)\n")
         self.commit("base")
         git(r, "checkout", "-q", "-b", "feature")
         write(r, "B.java", BIG_B.replace("return 3;", "return 33;"))
@@ -104,6 +107,11 @@ class Clone:
         write(r, "README.md", "# Test\n\nMore.\n")
         self.c8 = self.commit("edit README")
         git(r, "update-ref", "refs/prrisk/pr/8", "docs")
+        git(r, "checkout", "-q", "-b", "port", "main")
+        git(r, "mv", "H.scala", "H.java")
+        write(r, "H.java", PORT_HEADER + "class H extends RuntimeException {\n  H(String message) { super(message); }\n}\n")
+        self.c10 = self.commit("port H from Scala to Java")
+        git(r, "update-ref", "refs/prrisk/pr/10", "port")
 
     def commit(self, message: str) -> str:
         git(self.path, "add", "-A")
@@ -127,6 +135,7 @@ class Clone:
         commits8 = [commit_doc(self.c8, "bob", "2020-01-11T10:00:00Z", "edit README",
                                [row("README.md", "modified", 2, 0)])]
         commits9 = [commit_doc("e" * 40, "bob", "2020-01-12T10:00:00Z", "lost", [row("X.java", "modified", 1, 1)])]
+        commits10 = [commit_doc(self.c10, "alice", "2020-01-13T10:00:00Z", "port H", [row("H.java", "renamed", 3, 1)])]
 
         def features(n, created, buggy):
             doc = copy.deepcopy(fixtures.PR_FEATURES)
@@ -144,13 +153,15 @@ class Clone:
         return {
             f"ML_Features_{OWNER}_{REPO_NAME}": [
                 features(7, "2020-01-10T10:00:00Z", 1), features(8, "2020-01-11T11:00:00Z", 0),
-                features(9, "2020-01-12T11:00:00Z", 0), copy.deepcopy(fixtures.OLDER_FEATURES)],
+                features(9, "2020-01-12T11:00:00Z", 0), features(10, "2020-01-13T11:00:00Z", 0),
+                copy.deepcopy(fixtures.OLDER_FEATURES)],
             f"PRs_With_Files_{OWNER}_{REPO_NAME}": [
                 raw(7, "alice", "2020-01-10T10:00:00Z", commits7), raw(8, "bob", "2020-01-11T11:00:00Z", commits8),
-                raw(9, "bob", "2020-01-12T11:00:00Z", commits9)],
+                raw(9, "bob", "2020-01-12T11:00:00Z", commits9), raw(10, "alice", "2020-01-13T11:00:00Z", commits10)],
             f"PRs_{OWNER}_{REPO_NAME}": [
                 copy.deepcopy(fixtures.PRS[0]), pr(7, "alice", "2020-01-10T10:00:00Z", commits7),
-                pr(8, "bob", "2020-01-11T11:00:00Z", commits8), pr(9, "bob", "2020-01-12T11:00:00Z", commits9)],
+                pr(8, "bob", "2020-01-11T11:00:00Z", commits8), pr(9, "bob", "2020-01-12T11:00:00Z", commits9),
+                pr(10, "alice", "2020-01-13T11:00:00Z", commits10)],
         }
 
     def db(self, name="prism_test"):
@@ -252,6 +263,18 @@ class OnePR(unittest.TestCase):
         for edge in CODE_EDGE_TYPES:
             self.assertEqual(graph[edge]["edge_index"].shape, (2, 0))
         self.assertEqual(graph["label"], 0)
+
+    def test_a_file_ported_from_another_language_counts_as_added(self):
+        result = build_pr_graph(10, self.ctx)
+        graph = result.graph
+        self.assertEqual(result.status, "built", result.reason)
+        self.assertEqual(graph["file"]["filenames"], ["H.java"])
+        self.assertEqual((graph["file"]["status"], graph["file"]["old_paths"]), (["renamed"], ["H.scala"]))
+        added = METHOD_COLUMNS.index("change_added")
+        self.assertGreater(graph["method"]["num_nodes"], 0)
+        self.assertTrue(np.all(graph["method"]["x"][:, added] == 1.0))
+        self.assertEqual(graph["ast"]["num_nodes"], 0)
+        self.assertEqual(result.summary["missing_sides"], 0)
 
     def test_an_unresolved_pr_is_a_counted_skip(self):
         result = build_pr_graph(9, self.ctx)

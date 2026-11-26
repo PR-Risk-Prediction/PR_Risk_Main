@@ -26,7 +26,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from .diff import DiffResult, EditAction
+from .diff import COMMENT_KINDS, DiffResult, EditAction
 from .parse import METHOD_KINDS, MethodDecl, ParsedFile, Span, iter_named, span_of
 
 logger = logging.getLogger(__name__)
@@ -39,10 +39,9 @@ CHANGE_MODIFIED = "modified"
 CHANGE_DELETED = "deleted"
 CHANGE_RENAMED = "renamed"
 
-# An edit to a comment alone does not make a method changed. A file changed only in
-# comments contributes no method nodes (docs/design/EXTENDING_THE_GNN.md section 5.4,
-# step 4). Comments inside a retained region still come along as context.
-COMMENT_KINDS = frozenset({"line_comment", "block_comment"})
+# COMMENT_KINDS (from the differ): an edit to a comment alone does not make a method changed. A
+# file changed only in comments contributes no method nodes (docs/design/EXTENDING_THE_GNN.md
+# section 5.4, step 4). Comments inside a retained region still come along as context.
 
 
 # ---------------------------------------------------------------------------
@@ -141,6 +140,9 @@ class PrunedMethod:
     n_updated: int = 0
     n_moved: int = 0
     n_unchanged: int = 0
+    # Subtrees that left for another method. They are emitted there, where they
+    # arrived, and only counted here.
+    n_left: int = 0
     # Set when ast nodes were deliberately not emitted, so the method node can
     # still report how large the method is. See AST_NODES_FOR_ADDED_FILES.
     subtree_size_override: Optional[int] = None
@@ -332,6 +334,11 @@ def prune_file(
     enclosing method, a field declaration or an import for example, attaches to
     the synthetic file scope rather than being dropped.
 
+    Code that moved to another method is emitted there, once, with the place it
+    came from in its before span. The method it left is kept as well, with a
+    count of what left (`n_left`). If nothing else in it changed it has no ast
+    nodes of its own.
+
     A wholly new file emits `method` nodes but no `ast` nodes by default, for
     the reasons recorded at AST_NODES_FOR_ADDED_FILES. Pass True to restore the
     full subtree.
@@ -386,6 +393,7 @@ def prune_file(
                 "before": before_methods[b_pos] if b_pos is not None else None,
                 "after_idx": set(),
                 "before_idx": set(),
+                "n_left": 0,
             }
             buckets[key] = entry
         return entry
@@ -429,6 +437,21 @@ def prune_file(
             di = before_at.get(descendant.id)
             if di is not None:
                 entry["before_idx"].add(di)
+
+    # code that left for another method, which changes the method it left as well
+    left = [
+        index in reverse
+        and after_owner[reverse[index]] != before_to_after.get(before_owner[index])
+        for index in range(len(before_nodes))
+    ]
+    for index, node in enumerate(before_nodes):
+        if not left[index] or node.type in COMMENT_KINDS:
+            continue
+        b_pos = before_owner[index]
+        parent = before_at.get(node.parent.id) if node.parent is not None else None
+        if parent is not None and left[parent] and before_owner[parent] == b_pos:
+            continue  # part of a subtree already counted
+        bucket_for(before_to_after.get(b_pos), b_pos)["n_left"] += 1
 
     # Each node belongs to exactly one method: the innermost method on its chain that
     # changed itself. Descendants of a changed node can reach into a nested method, a
@@ -475,6 +498,7 @@ def prune_file(
             ),
             after_method=entry["after"],
             before_method=entry["before"],
+            n_left=entry["n_left"],
         )
 
         local: Dict[Tuple[str, int], int] = {}

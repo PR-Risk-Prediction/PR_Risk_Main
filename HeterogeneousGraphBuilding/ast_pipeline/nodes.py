@@ -29,7 +29,9 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .diff import EditAction
-from .parse import METHOD_KINDS, KindVocabulary, ParsedFile, Span, iter_named, parameter_type_nodes
+from .parse import (
+    METHOD_KINDS, KindVocabulary, MethodDecl, ParsedFile, Span, iter_named, parameter_type_nodes,
+)
 from .prune import PrunedFile, PrunedMethod, RetainedNode
 
 logger = logging.getLogger(__name__)
@@ -250,55 +252,44 @@ class FileNodes:
         ]
 
 
-class _LizardMeasurements:
-    """Per-method complexity for one file version, matched back by line span."""
+def _measure(decl: Optional[MethodDecl]):
+    """
+    lizard's function for one method, or None when there is nothing to measure.
 
-    def __init__(self, source: Optional[bytes], path: str):
-        self.by_line: Dict[Tuple[int, int], object] = {}
-        self.by_name: Dict[str, object] = {}
-        if source is None or lizard is None:
-            return
-        try:
-            analysed = lizard.analyze_file.analyze_source_code(
-                path or "X.java", source.decode("utf-8", "replace")
-            )
-        except Exception as exc:  # lizard is not tolerant of odd input
-            logger.debug("lizard failed on %s: %s", path, exc)
-            return
-        for fn in analysed.function_list:
-            self.by_line[(fn.start_line, fn.end_line)] = fn
-            # lizard spells it Class::method; we spell it Class.method
-            self.by_name[fn.name.replace("::", ".")] = fn
+    lizard runs on the method's own text inside a wrapper class, without its
+    modifiers. It used to run on the whole file and was matched back by line
+    span. There it loses a method annotated like `@Test(expected = X.class)`,
+    reports no method of some anonymous classes, and can lose track of a whole
+    file, and such a method got no numbers or another method's. Against a count
+    from the syntax tree, in every fifth Kafka PR, the number of code lines was
+    wrong or missing for 4 percent of the methods that way. This way it is
+    missing for 0.1 percent: lizard reports something else than the method when
+    it holds an anonymous class with an initializer block, or is named `record`.
 
-    def lookup(self, name: str, span: Optional[Span]):
-        """
-        Line range first, name only as a fallback.
-
-        Names are not unique: overloads and constructors share one, and
-        `by_name` keeps only the last function lizard reports under it, so a
-        name lookup can return another overload's measurements. The span is
-        always known here, so it decides.
-
-        Ranges are scored by overlap over union rather than raw overlap. A
-        method containing an anonymous class overlaps that class's methods
-        completely, so raw overlap would tie. Overlap over union prefers the
-        range that matches in size as well. Line counts are inclusive, which
-        is why both lengths add one: a one-line method overlaps itself by one.
-        """
-        if span is not None:
-            best = None
-            best_score = 0.0
-            for (start, end), fn in self.by_line.items():
-                overlap = min(end, span.end_line) - max(start, span.start_line) + 1
-                if overlap <= 0:
-                    continue
-                union = (end - start + 1) + (span.end_line - span.start_line + 1) - overlap
-                score = overlap / union
-                if score > best_score:
-                    best_score, best = score, fn
-            if best is not None:
-                return best
-        return self.by_name.get(name)
+    A method without a body has nothing to measure. The file scope is not a
+    function.
+    """
+    if lizard is None or decl is None or decl.is_file_scope:
+        return None
+    node = decl.node
+    name = node.child_by_field_name("name")
+    if name is None or node.child_by_field_name("body") is None:
+        return None
+    start = next((c.end_byte for c in node.children if c.type == "modifiers"), node.start_byte)
+    text = node.text[start - node.start_byte:].decode("utf-8", "replace")
+    try:
+        functions = lizard.analyze_file.analyze_source_code(
+            "X.java", "class X {\n" + text + "\n}\n"
+        ).function_list
+    except Exception as exc:  # lizard is not tolerant of odd input
+        logger.debug("lizard failed on %s: %s", decl.signature, exc)
+        return None
+    # The method is the outermost function of its name that ends where its text
+    # ends. A method of an anonymous class in it can end on the same line.
+    last_line = 2 + text.count("\n")
+    own_name = name.text.decode("utf-8", "replace")
+    found = [f for f in functions if f.end_line == last_line and f.name.split("::")[-1] == own_name]
+    return min(found, key=lambda f: (f.start_line, -f.token_count), default=None)
 
 
 def _identity_tokens(method: PrunedMethod) -> Tuple[List[str], List[str]]:
@@ -434,16 +425,11 @@ def build_file_nodes(
     out = FileNodes(path=pruned.path)
     flags = file_flags or {}
 
-    liz_after = _LizardMeasurements(after.source if after else None, pruned.path)
-    liz_before = _LizardMeasurements(before.source if before else None, pruned.path)
-
     after_nodes = list(iter_named(after.root)) if after is not None else []
     before_nodes = list(iter_named(before.root)) if before is not None else []
 
     for method_index, method in enumerate(pruned.methods):
-        record = _build_method_record(
-            method, liz_after, liz_before, flags, pruned.path, pruned.degraded
-        )
+        record = _build_method_record(method, flags, pruned.path, pruned.degraded)
         out.methods.append(record)
 
         # Over the error budget: keep the method node and its parse_ok flag,
@@ -487,8 +473,6 @@ def build_file_nodes(
 
 def _build_method_record(
     method: PrunedMethod,
-    liz_after: _LizardMeasurements,
-    liz_before: _LizardMeasurements,
     flags: Dict[str, bool],
     path: str,
     degraded: bool = False,
@@ -496,20 +480,9 @@ def _build_method_record(
     after_decl = method.after_method
     before_decl = method.before_method
 
-    # lizard measures functions only. The file scope's whole-file span would otherwise match
-    # the largest function in the file and borrow its numbers, so the file scope gets none
-    # and `is_file_scope` tells the model why.
-    use_lizard = not method.is_file_scope
-    fn_after = (
-        liz_after.lookup(after_decl.name, after_decl.span)
-        if after_decl is not None and use_lizard
-        else None
-    )
-    fn_before = (
-        liz_before.lookup(before_decl.name, before_decl.span)
-        if before_decl is not None and use_lizard
-        else None
-    )
+    # The file scope gets no lizard numbers, and `is_file_scope` tells the model why.
+    fn_after = _measure(after_decl)
+    fn_before = _measure(before_decl)
 
     def value(fn, attribute: str) -> float:
         return float(getattr(fn, attribute, 0) or 0) if fn is not None else 0.0
@@ -550,7 +523,8 @@ def _build_method_record(
         "n_inserted": float(method.n_inserted),
         "n_deleted": float(method.n_deleted),
         "n_updated": float(method.n_updated),
-        "n_moved": float(method.n_moved),
+        # both ends of a move: what moved in or within, and what left for another method
+        "n_moved": float(method.n_moved + method.n_left),
         "n_unchanged": float(method.n_unchanged),
         "subtree_size": float(method.subtree_size),
         "parse_ok": 1.0 if method.parse_ok else 0.0,
@@ -561,8 +535,8 @@ def _build_method_record(
 
     # Over the error budget, every measurement is zeroed and the flag says why
     # (docs/design/EXTENDING_THE_GNN.md section 5.4, NODE_FEATURE_DESIGN.md
-    # section 2.4). lizard's numbers are matched to methods through spans taken
-    # from the broken tree, so they cannot be trusted either.
+    # section 2.4). lizard measures text cut out by the broken tree, so its
+    # numbers cannot be trusted either.
     if not method.parse_ok:
         measurements = {name: 0.0 for name in measurements}
         measurements["parse_ok"] = 0.0
@@ -592,7 +566,7 @@ def _relative_churn(method: PrunedMethod, before_decl, after_decl) -> float:
     size = _decl_size(before_decl) + _decl_size(after_decl)
     if size <= 0:
         return 0.0
-    touched = method.n_inserted + method.n_deleted + method.n_updated + method.n_moved
+    touched = method.n_inserted + method.n_deleted + method.n_updated + method.n_moved + method.n_left
     return min(1.0, touched / size)
 
 

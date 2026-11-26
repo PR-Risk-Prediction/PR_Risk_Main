@@ -202,11 +202,15 @@ def build_pr_graph(pr_number: int, ctx: BuildContext, docs: Optional[PRDocuments
         if not is_java(f.path):
             continue
         java += 1
-        base = ctx.clone.file_at(change.base, f.old_path or f.path) if f.status != "added" else None
-        head = ctx.clone.file_at(change.head, f.path) if f.status != "removed" else None
+        # A file that git calls renamed from another language (a Scala class ported to Java, matched through
+        # its licence header) has no Java version to compare with. Its code is new, whatever its file node says.
+        ported = bool(f.old_path) and not is_java(f.old_path)
+        status = "added" if ported and f.status not in ("added", "removed") else f.status
+        base = ctx.clone.file_at(change.base, f.old_path or f.path) if status != "added" else None
+        head = ctx.clone.file_at(change.head, f.path) if status != "removed" else None
         try:
-            nodes = code_nodes_for_file(base, head, f.path, f.status, flags_from_file_node(graph["file"]["x"][index]),
-                                        ctx.parser, old_path=f.old_path,
+            nodes = code_nodes_for_file(base, head, f.path, status, flags_from_file_node(graph["file"]["x"][index]),
+                                        ctx.parser, old_path=None if ported else f.old_path,
                                         ast_nodes_for_added_files=ctx.ast_nodes_for_added_files)
         except MissingSide:
             missing.append(f.path)
