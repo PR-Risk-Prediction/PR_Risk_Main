@@ -57,7 +57,7 @@ def fig_tools():
             ("any collection", "export_collection_to_csv.py", "a CSV file"),
             ("ML_Label_Input_*", "export_collection_to_csv_flatten.py", "the CSV of section 13"),
             ("the clone, PRs_With_Files", "measure_ast_corpus.py", "the first AST corpus report"),
-            ("a graph: built, pickled or stored", "visualize_graph.py", "a PNG drawing")]
+            ("a graph: a pickle, a MongoDB row or built now", "visualize_graph.py", "PNG drawings and a text summary")]
     w1, w2, w3 = 260, 330, 300
     H = max(max(d.measure(w1, a), fmeasure(d, w2, b), d.measure(w3, c)) for a, b, c in rows)
     H = max(H, 48)
@@ -121,6 +121,8 @@ TEST_ROWS = [
                         ("test_legacy_golden.py", 7, "training", "golden"), ("test_score_pr.py", 10, "training", "v6"),
                         ("test_token_vocabulary.py", 13, "training", ""), ("test_train_code_run.py", 9, "training", ""),
                         ("test_train_gnn_cache.py", 2, "training", ""), ("test_trained_run.py", 4, "training", "")]),
+    ("graph_visualization", [("test_graph_view.py", 26, "tools", "v6,builder"),
+                             ("test_visualize_graph.py", 12, "tools", "")]),
     ("study", [("test_s9.py", 25, "study", "v6"), ("test_stage1_runner.py", 2, "study", "golden")]),
 ]
 
@@ -128,8 +130,9 @@ TEST_ROWS = [
 def fig_tests():
     """Section 16: which component each test file covers."""
     d = Diagram()
-    comps = [("builder", "Builder 8"), ("ast", "AST 9"), ("v6", "Version 6 10"), ("training", "Training 11"), ("study", "Study 15")]
-    x0, cwid = 360, 110
+    comps = [("builder", "Builder 8"), ("ast", "AST 9"), ("v6", "Version 6 10"), ("training", "Training 11"),
+             ("tools", "Tools 14"), ("study", "Study 15")]
+    x0, cwid = 340, 96
     xs = {c: x0 + i * cwid + cwid / 2 for i, (c, _) in enumerate(comps)}
     for c, label in comps:
         d.text(xs[c], 16, label, size=LS, weight=700, color=INK2, anchor="middle")
@@ -154,8 +157,9 @@ def fig_tests():
             y += rh
         y += 6
     d.raw(f'<line x1="0" y1="{y}" x2="1000" y2="{y}" stroke="{LINE}" stroke-width="1"/>')
-    d.text(12, y + 22, "All four suites", size=NS, weight=700, color=INK)
-    d.text(950, y + 22, "261", size=NS, weight=700, color=INK, anchor="middle")
+    d.text(12, y + 22, "All five suites", size=NS, weight=700, color=INK)
+    d.text(950, y + 22, str(sum(n for _, rows in TEST_ROWS for _, n, _, _ in rows)), size=NS, weight=700,
+           color=INK, anchor="middle")
     return d.svg()
 
 

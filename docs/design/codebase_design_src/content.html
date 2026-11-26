@@ -101,9 +101,9 @@
   <p class="lead">What the document covers, the conventions it uses, and the terms that recur. Read this page once and the rest can be read in any order.</p></div>
 
   <div class="stats">
-    <div class="stat blue"><div class="v">279</div><div class="d">files in the repository besides this document's own, 141 of them Python with 39,387 lines</div></div>
-    <div class="stat"><div class="v">67 + 28</div><div class="d">files inherited (13 since changed by us), and files recovered from history</div></div>
-    <div class="stat green"><div class="v">261</div><div class="d">unit tests in four suites, all passing on 26 November 2026</div></div>
+    <div class="stat blue"><div class="v">282</div><div class="d">files in the repository besides this document's own, 144 of them Python with 40,627 lines</div></div>
+    <div class="stat"><div class="v">66 + 28</div><div class="d">files inherited (14 since changed by us), and files recovered from history</div></div>
+    <div class="stat green"><div class="v">299</div><div class="d">unit tests in five suites, all passing on 27 November 2026</div></div>
     <div class="stat amber"><div class="v">28 open</div><div class="d">of the 47 known issues. The other 19 are fixed and kept struck through</div></div>
   </div>
 
@@ -193,9 +193,9 @@
       <tr><td>11</td><td class="k">Training and scoring</td><td><code>HGB/graph_training/</code></td><td><span class="pill amber">changed</span></td><td>Load graphs, train the GNN, reload a run, score one PR, tune</td></tr>
       <tr><td>12</td><td class="k">Risk scoring</td><td><code>HGB/RiskScoring/</code></td><td><span class="pill grey">inherited</span></td><td>Calibrate probabilities, cut them into four risk bands, test the bands</td></tr>
       <tr><td>13</td><td class="k">Multi-label pipeline</td><td><code>Multi-Label-pipeline/</code></td><td><span class="pill grey">inherited</span></td><td>Label risk types with active learning and three local LLMs. Cannot run yet</td></tr>
-      <tr><td>14</td><td class="k">Tools and visualisation</td><td><code>tools/</code>, <code>HGB/graph_visualization/</code></td><td>mixed</td><td>PR heads into the clone, CSV exports, the AST corpus measurement, graph drawings</td></tr>
+      <tr><td>14</td><td class="k">Tools and visualisation</td><td><code>tools/</code>, <code>HGB/graph_visualization/</code></td><td>mixed</td><td>PR heads into the clone, CSV exports, the AST corpus measurement, drawings of legacy and version 6 graphs</td></tr>
       <tr><td>15</td><td class="k">The empirical study</td><td><code>study/</code></td><td><span class="pill">ours</span></td><td>Steps S0 to S9: split, baselines, training runs, explanation tests, S9 checks, workbook</td></tr>
-      <tr><td>16</td><td class="k">Test suites</td><td><code>*/tests/</code>, <code>HGB/run_tests.py</code></td><td><span class="pill">ours</span></td><td>261 unit tests, including the goldens that lock Stage 1</td></tr>
+      <tr><td>16</td><td class="k">Test suites</td><td><code>*/tests/</code>, <code>HGB/run_tests.py</code></td><td><span class="pill">ours</span></td><td>299 unit tests, including the goldens that lock Stage 1</td></tr>
       <tr><td>17</td><td class="k">Documents and tooling</td><td><code>docs/</code>, <code>.claude/</code>, root markdown</td><td><span class="pill">ours</span></td><td>Analysis, design and studies, the PDF report kit, and the PR review skill</td></tr>
       <tr><td>18</td><td class="k">Recovered files</td><td><code>recovered/</code></td><td><span class="pill red">recovered</span></td><td>Evidence from the source repository's deleted history. Never run</td></tr>
     </tbody>
@@ -315,11 +315,11 @@ python HeterogeneousGraphBuilding/graph_training/score_pr.py --pr 4455 --db-name
 python HeterogeneousGraphBuilding/RiskScoring/scripts/construct_risk_bands_chimerge.py
 cd HeterogeneousGraphBuilding/RiskScoring/scripts/experiments &amp;&amp; python run_all_experiments.py
 python tools/export_collection_to_csv.py --db-name prrisk_kafka --collection ML_Features_apache_kafka --out-file kafka.csv
-python HeterogeneousGraphBuilding/graph_visualization/visualize_graph.py --db-name prrisk_kafka --repo-owner apache --repo-name kafka --pr-number 4596 --from-mongo --output-dir visualizations</pre></div>
+python HeterogeneousGraphBuilding/graph_visualization/visualize_graph.py --from-pickle study/graphs/kafka_S9/PR_4507.pkl --output-dir visualizations</pre></div>
   <p>The risk scoring scripts take <b>no arguments</b>: three module constants need editing first (section 12), and the experiments must run from inside their folder.</p>
 
   <div class="keep"><h3><span class="n">3.6</span>Tests</h3>
-  <pre class="cmd">python HeterogeneousGraphBuilding/run_tests.py              <span class="c"># all four suites, each in its own interpreter: 261 tests</span>
+  <pre class="cmd">python HeterogeneousGraphBuilding/run_tests.py              <span class="c"># all five suites, each in its own interpreter: 299 tests</span>
 python HeterogeneousGraphBuilding/run_tests.py training     <span class="c"># only the suites whose name contains "training"</span></pre></div>
   <p>Set <code>RECORD_GOLDENS=1</code> only to record the Stage 1 golden values again from unmodified code. Section 16 says what each suite covers.</p>
 
@@ -1001,7 +1001,7 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
 <!-- ================================================================ 14 -->
 <section class="sec flow">
   <div class="keep"><h2 id="s14"><span class="n">14</span>Tools and visualisation</h2>
-  <p class="lead">Scripts run by hand, outside any pipeline stage: one prepares the clone for version 6 graphs, two export collections, one measured the AST corpus, and two draw graphs.</p></div>
+  <p class="lead">Scripts run by hand, outside any pipeline stage: one prepares the clone for version 6 graphs, two export collections, one measured the AST corpus, and the visualizer draws one PR's graph.</p></div>
   <figure>
     <div class="frame"><!--FIG:tools--></div>
     <figcaption><b>Figure 16.</b> Each tool with what it reads and what it writes.</figcaption>
@@ -1016,14 +1016,35 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
     </dl>
   </div>
 
+  <div class="fcard">
+    <div class="fh"><span class="fn">visualize_graph.py</span><span class="pill amber">changed</span><span class="pill dark">S9</span><span class="ln">638 lines</span></div>
+    <div class="path">HGB/graph_visualization/visualize_graph.py</div>
+    <p>Draws one PR's graph, legacy or version 6, and writes a text summary beside the drawings. It reads or builds the graph and draws it with matplotlib. What to draw is decided by <code>graph_view.py</code>.</p>
+    <dl>
+      <dt>In</dt><dd><code>--from-pickle</code> a pickle, or <code>--from-mongo</code> the PR's document. For a version 6 build that document is an index row, so the pickle it names is read and checked against its sha256. With neither, a build made now: the inherited builder, or <code>--code-nodes --repo-path</code> through <code>build_pr_graph</code>.</dd>
+      <dt>Out</dt><dd>In <code>--output-dir</code>: the overview <code>graph_full_pr&lt;N&gt;.png</code> in layers, the PR, author and commit layers alone, the file-to-file edges when there are any, one tree per method <code>graph_method_pr&lt;N&gt;_m&lt;M&gt;.png</code>, and <code>graph_summary_pr&lt;N&gt;.txt</code>. The sibling-PR report when the graph holds sibling PRs.</dd>
+      <dt>Changed</dt><dd>Rewritten on 27 November 2026. The inherited version knew only the four legacy node types, so it drew a version 6 graph without its method and ast nodes and gave no warning. It drew each edge and its reverse copy as two curves, its legend called the reverse type's dashes "bidirectional pairs", and it labelled file nodes only with their feature width. With no file-to-file edges it still drew an empty file network with a colour bar. It would also read a version 6 index row in MongoDB as an empty graph, and a build that picked sibling PRs by <code>same_author_recent</code> could write its author index into a <code>prism_*</code> database. <code>quick_visualize.py</code>, a throwaway with a fixed path, was removed.</dd>
+      <dt>Tests</dt><dd><code>test_visualize_graph.py</code>: every output for both graph versions, choosing methods by name, the index row and its checks, and the read-only guard.</dd>
+    </dl>
+  </div>
+
+  <div class="fcard">
+    <div class="fh"><span class="fn">graph_view.py</span><span class="pill">ours</span><span class="pill dark">S9</span><span class="ln">930 lines</span></div>
+    <div class="path">HGB/graph_visualization/graph_view.py</div>
+    <p>Works out what the visualizer draws, without drawing, so that it can be tested. It reads both graph versions, MongoDB's string edge keys included, and names every stored feature column.</p>
+    <dl>
+      <dt>Out</dt><dd><code>overview()</code>: the nodes in layers (the PR and its authors, commits, files, methods), each under or over the nodes it links to, by the least-squares placement that keeps a layer's order and spacing. <code>method_trees()</code> and <code>visible_tree()</code>: each method's ast nodes as a tree, folded when large. <code>summary_text()</code>: the build, the counts, the files and methods tables, each node's raw features, and the trees as a diff-like outline.</dd>
+      <dt>Notes</dt><dd>A layer keeps its 30 most connected nodes per PR and draws the rest as one "+N" node, so a legacy PR with 1,394 merge-commit files still draws. A method is drawn only under a file that is drawn. A tree over 120 nodes folds its unchanged parts first, then its deepest levels. Kind ids are named from <code>java_kinds.json</code> only when its digest is the one in the graph's build.</dd>
+      <dt>Tests</dt><dd><code>test_graph_view.py</code>, on the hand-made graphs of <code>viz_fixtures.py</code>, with the legacy column names checked against <code>node_encoders.py</code>.</dd>
+    </dl>
+  </div>
+
   <div class="keep"><table class="t compact">
     <thead><tr><th style="width:30%">File</th><th style="width:11%">Origin</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td class="k"><code>tools/export_collection_to_csv.py</code></td><td><span class="pill grey">inherited</span></td><td>Any collection to CSV, or <code>Features_*</code> then <code>ML_Features_*</code> by default. It drops <code>_id</code></td></tr>
       <tr><td class="k"><code>tools/export_collection_to_csv_flatten.py</code></td><td><span class="pill grey">inherited</span></td><td>The same, with <code>szz_origin_issues</code> flattened into columns: the bridge into section 13. For a PR with no SZZ issues it writes the key <code>szz_issues_json</code>, so the column is missing and the pool filter works by accident</td></tr>
       <tr><td class="k"><code>tools/measure_ast_corpus.py</code></td><td><span class="pill">ours</span></td><td>The first measurement of the AST pipeline over 4,399 Kafka PRs (retained nodes per PR, parse failures, timing), with the older merge-base reader. Superseded by the version 6 build summary</td></tr>
-      <tr><td class="k"><code>HGB/graph_visualization/visualize_graph.py</code></td><td><span class="pill grey">inherited</span></td><td>Draws a legacy graph to PNG, built fresh, from a pickle or from MongoDB. <code>--hide-reverse-edges</code> makes it readable. Does not know the method and ast node types</td></tr>
-      <tr><td class="k"><code>HGB/graph_visualization/quick_visualize.py</code></td><td><span class="pill grey">inherited</span></td><td>A throwaway: does its work at import, with a fixed path to <code>graphs/apache_kafka/PR_639.pkl</code>. Ignore it</td></tr>
       <tr><td class="k"><code>tools/README.md</code></td><td><span class="pill">ours</span></td><td>What each tool is for, and the flatten defect</td></tr>
     </tbody>
   </table></div>
@@ -1114,7 +1135,7 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
 <!-- ================================================================ 16 -->
 <section class="sec">
   <div class="keep"><h2 id="s16"><span class="n">16</span>Test suites</h2>
-  <p class="lead">261 unit tests in four suites, all written by us since the AST work began, with the standard library's <code>unittest</code> only. They run with one command, each suite in its own interpreter, because <code>graph_building</code> and <code>graph_training</code> are folders of scripts that import each other by bare name. The inherited code has no tests of its own. Golden tests lock the parts of it the study depends on.</p>
+  <p class="lead">299 unit tests in five suites, all written by us since the AST work began, with the standard library's <code>unittest</code> only. They run with one command, each suite in its own interpreter, because <code>graph_building</code> and <code>graph_training</code> are folders of scripts that import each other by bare name. The inherited code has no tests of its own. Golden tests lock the parts of it the study depends on.</p>
   <figure>
     <div class="frame"><!--FIG:tests--></div>
     <figcaption><b>Figure 18.</b> Which component each test file covers, and how many tests it has. <span class="how"><b>How to read it:</b> a filled dot is the component the file is written for. A hollow dot is one it also exercises. Dark rows are golden tests, which lock Stage 1 behaviour against values recorded from the unmodified code.</span></figcaption>
@@ -1126,11 +1147,12 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
       <tr><td class="k">ast_pipeline</td><td><code>HGB/ast_pipeline/tests/</code></td><td class="num">87</td><td><code>helpers.py</code> runs the pipeline on two versions of a Java fixture. Most fixtures are realistic edits the pipeline once got wrong</td></tr>
       <tr><td class="k">graph_building</td><td><code>HGB/graph_building/tests/</code></td><td class="num">46</td><td><code>support.py</code> (an in-memory MongoDB, golden helpers), <code>fixtures.py</code> (documents shaped like PRismBench's). <code>test_pr_graph.py</code> builds a throwaway git repository</td></tr>
       <tr><td class="k">graph_training</td><td><code>HGB/graph_training/tests/</code></td><td class="num">101</td><td><code>support.py</code> (synthetic legacy and version 6 graphs), <code>training_fixture.py</code> (a small training set and a trained run)</td></tr>
+      <tr><td class="k">graph_visualization</td><td><code>HGB/graph_visualization/tests/</code></td><td class="num">38</td><td><code>viz_fixtures.py</code>: a hand-made version 6 graph with real kind ids, and legacy graphs with long layers or a sibling PR</td></tr>
       <tr><td class="k">study</td><td><code>study/tests/</code></td><td class="num">27</td><td>None</td></tr>
     </tbody>
   </table></div>
 
-  <pre class="cmd">python HeterogeneousGraphBuilding/run_tests.py                  <span class="c"># all four suites</span>
+  <pre class="cmd">python HeterogeneousGraphBuilding/run_tests.py                  <span class="c"># all five suites</span>
 python HeterogeneousGraphBuilding/run_tests.py building         <span class="c"># suites whose name contains "building"</span>
 RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c"># only on unmodified code: records the goldens again</span></pre>
 
@@ -1146,7 +1168,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 
   <div class="callout amber">
     <div class="cl">What has no tests</div>
-    <p>The collection pipeline (sections 4 to 7), the inherited builder's helpers apart from the golden digest, the legacy training loop apart from the goldens, risk scoring, the multi-label pipeline, the tools and the study scripts other than <code>run_gnn.py</code>, <code>evaluate.py</code> and <code>s9_checks.py</code>. For the version 6 build, <code>study/s9_checks.py</code> is the check on real data that complements the unit tests (section 15).</p>
+    <p>The collection pipeline (sections 4 to 7), the inherited builder's helpers apart from the golden digest, the legacy training loop apart from the goldens, risk scoring, the multi-label pipeline, the tools apart from the visualizer, and the study scripts other than <code>run_gnn.py</code>, <code>evaluate.py</code> and <code>s9_checks.py</code>. For the version 6 build, <code>study/s9_checks.py</code> is the check on real data that complements the unit tests (section 15).</p>
   </div>
 </section>
 
@@ -1296,7 +1318,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
   <div class="callout green">
     <div class="cl">What must hold after the merge</div>
     <ul>
-      <li><b>All 261 tests pass</b> with <code>python HeterogeneousGraphBuilding/run_tests.py</code>, and no golden file changed.</li>
+      <li><b>All 299 tests pass</b> with <code>python HeterogeneousGraphBuilding/run_tests.py</code>, and no golden file changed.</li>
       <li><b>The graph-shaping files are the ones in <code>pr_graph.PIPELINE_FILES</code>.</b> An edit to any of them changes the pipeline digest (<code>3de2ede25a674fda</code> for the current graphs), and the next build rebuilds every graph. Review such an edit as a rebuild.</li>
       <li><b>Stage 1 cannot move.</b> <code>run_gnn.py</code> issues the same A and B commands, and <code>evaluate.py</code> reads only A and B.</li>
       <li><b>Nothing writes to <code>prism_*</code>.</b> Builds take <code>--no-save-to-mongo --work-db-name prrisk_study</code>.</li>
@@ -1342,7 +1364,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>FeatureExtraction/comprehensive_feature_extractor.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">1,785</td></tr>
 <tr><td><code>FeatureExtraction/ml_data_filter.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">528</td></tr>
 <tr class="grey"><td class="k" colspan="3">8&nbsp;&nbsp;Graph building: the inherited builder (15)</td></tr>
-<tr><td><code>HGB/README.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">87</td></tr>
+<tr><td><code>HGB/README.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">118</td></tr>
 <tr><td><code>HGB/dual_api_fetcher.py</code></td><td><span class="pill amber">changed</span></td><td class="num">379</td></tr>
 <tr><td><code>HGB/graph_building/README.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">206</td></tr>
 <tr><td><code>HGB/graph_building/author_extractor.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">328</td></tr>
@@ -1424,8 +1446,8 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>Multi-Label-pipeline/uncertainty_selection/run_selection.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">180</td></tr>
 <tr><td><code>Multi-Label-pipeline/uncertainty_selection/uncertainty.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">107</td></tr>
 <tr class="grey"><td class="k" colspan="3">14&nbsp;&nbsp;Tools and visualisation (7)</td></tr>
-<tr><td><code>HGB/graph_visualization/quick_visualize.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">176</td></tr>
-<tr><td><code>HGB/graph_visualization/visualize_graph.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">663</td></tr>
+<tr><td><code>HGB/graph_visualization/graph_view.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">930</td></tr>
+<tr><td><code>HGB/graph_visualization/visualize_graph.py</code></td><td><span class="pill amber">changed</span> <span class="pill dark">S9</span></td><td class="num">638</td></tr>
 <tr><td><code>tools/README.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">69</td></tr>
 <tr><td><code>tools/export_collection_to_csv.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">118</td></tr>
 <tr><td><code>tools/export_collection_to_csv_flatten.py</code></td><td><span class="pill grey">inherited</span></td><td class="num">186</td></tr>
@@ -1465,7 +1487,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>study/splits/apache_kafka/train.csv</code></td><td><span class="pill">ours</span></td><td class="num">3,081</td></tr>
 <tr><td><code>study/splits/apache_kafka/val.csv</code></td><td><span class="pill">ours</span></td><td class="num">442</td></tr>
 <tr><td><code>study/trained.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">75</td></tr>
-<tr class="grey"><td class="k" colspan="3">16&nbsp;&nbsp;Test suites (38)</td></tr>
+<tr class="grey"><td class="k" colspan="3">16&nbsp;&nbsp;Test suites (41)</td></tr>
 <tr><td><code>HGB/ast_pipeline/tests/__init__.py</code></td><td><span class="pill">ours</span></td><td class="num">12</td></tr>
 <tr><td><code>HGB/ast_pipeline/tests/helpers.py</code></td><td><span class="pill">ours</span></td><td class="num">42</td></tr>
 <tr><td><code>HGB/ast_pipeline/tests/test_diff.py</code></td><td><span class="pill">ours</span></td><td class="num">108</td></tr>
@@ -1499,7 +1521,10 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>HGB/graph_training/tests/test_train_gnn_cache.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">54</td></tr>
 <tr><td><code>HGB/graph_training/tests/test_trained_run.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">132</td></tr>
 <tr><td><code>HGB/graph_training/tests/training_fixture.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">65</td></tr>
-<tr><td><code>HGB/run_tests.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">56</td></tr>
+<tr><td><code>HGB/graph_visualization/tests/test_graph_view.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">222</td></tr>
+<tr><td><code>HGB/graph_visualization/tests/test_visualize_graph.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">133</td></tr>
+<tr><td><code>HGB/graph_visualization/tests/viz_fixtures.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">168</td></tr>
+<tr><td><code>HGB/run_tests.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">57</td></tr>
 <tr><td><code>study/tests/goldens/run_gnn_A.json</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">10</td></tr>
 <tr><td><code>study/tests/goldens/run_gnn_B.json</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">6</td></tr>
 <tr><td><code>study/tests/test_s9.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">315</td></tr>
@@ -1542,15 +1567,15 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>docs/design/GNN_VARIANT_STUDY_AND_FIGURES.md</code></td><td><span class="pill">ours</span></td><td class="num">415</td></tr>
 <tr><td><code>docs/design/PR_Risk_Taxonomy_Research_Guide.md</code></td><td><span class="pill">ours</span></td><td class="num">425</td></tr>
 <tr><td><code>docs/design/codebase_design_src/.gitignore</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">3</td></tr>
-<tr><td><code>docs/design/codebase_design_src/content.html</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">1,607</td></tr>
+<tr><td><code>docs/design/codebase_design_src/content.html</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">1,632</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_collection.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">93</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_common.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">72</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_graph.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">211</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_overview.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">78</td></tr>
-<tr><td><code>docs/design/codebase_design_src/figs_rest.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">237</td></tr>
+<tr><td><code>docs/design/codebase_design_src/figs_rest.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">241</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_training.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">67</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figures.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">42</td></tr>
-<tr><td><code>docs/design/codebase_design_src/inventory.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">166</td></tr>
+<tr><td><code>docs/design/codebase_design_src/inventory.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">171</td></tr>
 <tr><td><code>docs/design/codebase_design_src/report.json</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">10</td></tr>
 <tr><td><code>docs/impl/AST/AST_CORPUS_MEASUREMENT.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">191</td></tr>
 <tr><td><code>docs/impl/AST/AST_DATA_AVAILABILITY.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">1,139</td></tr>

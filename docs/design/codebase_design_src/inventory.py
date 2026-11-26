@@ -39,7 +39,7 @@ RULES = [
     (r"^(SZZAnalysis|Mapping)/", "labels"),
     (r"^FeatureExtraction/", "features"),
     (r"^HeterogeneousGraphBuilding/run_tests\.py$", "tests"),
-    (r"^HeterogeneousGraphBuilding/(ast_pipeline|graph_building|graph_training)/tests/", "tests"),
+    (r"^HeterogeneousGraphBuilding/(ast_pipeline|graph_building|graph_training|graph_visualization)/tests/", "tests"),
     (r"^study/tests/", "tests"),
     (r"^HeterogeneousGraphBuilding/ast_pipeline/", "ast"),
     (r"^HeterogeneousGraphBuilding/graph_schema\.py$", "v6"),
@@ -125,7 +125,7 @@ def main():
         print("These files match no component rule; add a rule and describe them:", *unplaced, sep="\n  ")
         return 1
 
-    rows = {cid: [] for cid in COMPONENTS}
+    entries = []                                           # (component, path shown, pill, file to measure)
     grouped = {}
     for f in files:
         cid = component_of(f)
@@ -134,29 +134,34 @@ def main():
             grouped.setdefault((cid, group), []).append(f)
             continue
         origin, changed = origin_of(root, f, untracked, modified)
-        rows[cid].append((short(f), pills(origin, changed, f in marked), size_of(root, f)))
+        entries.append((cid, short(f), pills(origin, changed, f in marked), f))
     for (cid, group), members in grouped.items():
         origin, changed = origin_of(root, members[0], untracked, modified)
         folder = short(members[0].rsplit("/", 1)[0]) + "/"
-        rows[cid].append((f"{folder} ({len(members)} files)", pills(origin, changed, False), "data"))
+        entries.append((cid, f"{folder} ({len(members)} files)", pills(origin, changed, False), None))
 
-    out = [START, '<table class="t compact inv">',
-           '<thead><tr><th>File</th><th style="width:19%">Origin</th><th class="num" style="width:10%">Lines</th></tr></thead>',
-           "<tbody>"]
-    for cid, (n, title) in COMPONENTS.items():
-        out.append(f'<tr class="grey"><td class="k" colspan="3">{n}&nbsp;&nbsp;{html.escape(title)} '
-                   f'({len(rows[cid])})</td></tr>')
-        for path, pill, size in sorted(rows[cid]):
-            out.append(f'<tr><td><code>{html.escape(path)}</code></td><td>{pill}</td><td class="num">{size}</td></tr>')
-    out += ["</tbody>", "</table>", END]
+    # Two passes: the appendix lists content.html too, and writing the appendix changes its length.
+    for _ in range(2):
+        rows = {cid: [] for cid in COMPONENTS}
+        for cid, path, pill, f in entries:
+            rows[cid].append((path, pill, size_of(root, f) if f else "data"))
+        out = [START, '<table class="t compact inv">',
+               '<thead><tr><th>File</th><th style="width:19%">Origin</th><th class="num" style="width:10%">Lines</th></tr></thead>',
+               "<tbody>"]
+        for cid, (n, title) in COMPONENTS.items():
+            out.append(f'<tr class="grey"><td class="k" colspan="3">{n}&nbsp;&nbsp;{html.escape(title)} '
+                       f'({len(rows[cid])})</td></tr>')
+            for path, pill, size in sorted(rows[cid]):
+                out.append(f'<tr><td><code>{html.escape(path)}</code></td><td>{pill}</td><td class="num">{size}</td></tr>')
+        out += ["</tbody>", "</table>", END]
 
-    text = CONTENT.read_text(encoding="utf-8")
-    if START not in text or END not in text:
-        print(f"{CONTENT} has no {START} ... {END} markers")
-        return 1
-    before, rest = text.split(START, 1)
-    after = rest.split(END, 1)[1]
-    CONTENT.write_text(before + "\n".join(out) + after, encoding="utf-8")
+        text = CONTENT.read_text(encoding="utf-8")
+        if START not in text or END not in text:
+            print(f"{CONTENT} has no {START} ... {END} markers")
+            return 1
+        before, rest = text.split(START, 1)
+        after = rest.split(END, 1)[1]
+        CONTENT.write_text(before + "\n".join(out) + after, encoding="utf-8")
     print(f"Appendix A: {len(files)} files in {len(COMPONENTS)} components, written to {CONTENT.name}")
     return 0
 
