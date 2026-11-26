@@ -1,0 +1,9 @@
+{
+  "title": "Codebase Design and File Map",
+  "footer": "Codebase Design and File Map",
+  "author": "Thejitha Abeyrathna",
+  "subject": "Every component and file of the PR risk repository: what it does, how the parts connect, where the tests plug in, and the known issues",
+  "keywords": "PR risk prediction, codebase design, architecture, GNN, AST pipeline, code review",
+  "output": "../Codebase_Design.pdf",
+  "cover": true
+}

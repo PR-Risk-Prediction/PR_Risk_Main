@@ -38,6 +38,7 @@ Decisions with their reasoning, not descriptions of existing code.
 | [EXTENDING_THE_GNN.md](design/EXTENDING_THE_GNN.md) | The core design: the multi-label risk head, method and AST nodes, the readout, and the labelling loop |
 | [EXPLAINABILITY.md](design/EXPLAINABILITY.md) | The explanation component: actionable counterfactuals made by editing the PR's source, rebuilt and re-scored, plus the context, practice and wording checks and the report a developer reads |
 | [GNN_VARIANT_STUDY_AND_FIGURES.md](design/GNN_VARIANT_STUDY_AND_FIGURES.md) | The convolution comparison we are missing, and figure sources |
+| [Codebase_Design.pdf](design/Codebase_Design.pdf) | The codebase design and file map: every component and file, how they connect, the tests, the known issues, how to run each stage, and a reading order for reviewing S9. Built from [codebase_design_src/](design/codebase_design_src/), whose `inventory.py` keeps Appendix A current |
 | [PR_Risk_Taxonomy_Research_Guide.md](design/PR_Risk_Taxonomy_Research_Guide.md) | A process for deriving and validating the risk taxonomy. Read with `inherited/TAXONOMY_PROVENANCE_ANALYSIS.md`, which corrects parts of it |
 
 ## `impl/`: implementation research and status
