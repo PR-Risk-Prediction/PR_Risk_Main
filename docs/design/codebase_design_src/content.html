@@ -315,8 +315,10 @@ python HeterogeneousGraphBuilding/graph_training/score_pr.py --pr 4455 --db-name
 python HeterogeneousGraphBuilding/RiskScoring/scripts/construct_risk_bands_chimerge.py
 cd HeterogeneousGraphBuilding/RiskScoring/scripts/experiments &amp;&amp; python run_all_experiments.py
 python tools/export_collection_to_csv.py --db-name prrisk_kafka --collection ML_Features_apache_kafka --out-file kafka.csv
-python HeterogeneousGraphBuilding/graph_visualization/visualize_graph.py --from-pickle study/graphs/kafka_S9/PR_4507.pkl --output-dir visualizations</pre></div>
+python HeterogeneousGraphBuilding/graph_visualization/visualize_graph.py --from-pickle study/graphs/kafka_S9/PR_4507.pkl --output-dir visualizations
+python HeterogeneousGraphBuilding/graph_visualization/visualize_graph.py --from-pickle study/graphs/kafka_S9/PR_10006.pkl --method listOffsetMatchesExpectedReset --output-dir visualizations</pre></div>
   <p>The risk scoring scripts take <b>no arguments</b>: three module constants need editing first (section 12), and the experiments must run from inside their folder.</p>
+  <p>The visualizer writes its PNG drawings and <code>graph_summary_pr&lt;N&gt;.txt</code> into <code>visualizations/</code>, which git ignores. Open them in VS Code or any image viewer. A legacy graph draws the same way from <code>study/graphs/kafka_A</code> or <code>kafka_B</code>. <code>--method</code> draws the trees of the methods whose name contains the text, instead of the six that changed most. Section 14 says what each drawing shows.</p>
 
   <div class="keep"><h3><span class="n">3.6</span>Tests</h3>
   <pre class="cmd">python HeterogeneousGraphBuilding/run_tests.py              <span class="c"># all five suites, each in its own interpreter: 299 tests</span>
@@ -1567,7 +1569,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>docs/design/GNN_VARIANT_STUDY_AND_FIGURES.md</code></td><td><span class="pill">ours</span></td><td class="num">415</td></tr>
 <tr><td><code>docs/design/PR_Risk_Taxonomy_Research_Guide.md</code></td><td><span class="pill">ours</span></td><td class="num">425</td></tr>
 <tr><td><code>docs/design/codebase_design_src/.gitignore</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">3</td></tr>
-<tr><td><code>docs/design/codebase_design_src/content.html</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">1,632</td></tr>
+<tr><td><code>docs/design/codebase_design_src/content.html</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">1,634</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_collection.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">93</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_common.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">72</td></tr>
 <tr><td><code>docs/design/codebase_design_src/figs_graph.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">211</td></tr>
