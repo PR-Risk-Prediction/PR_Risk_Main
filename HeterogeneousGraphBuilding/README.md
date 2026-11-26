@@ -25,6 +25,7 @@ read `config/pipeline_config.yml`.
 
 | Directory | Role | README |
 |---|---|---|
+| `ast_pipeline/` | Parses and diffs both versions of a changed Java file, and turns the change into method and ast records | none yet, see [S9_BUILD_PLAN.md](../docs/studies/S9_BUILD_PLAN.md) |
 | `graph_building/` | Builds one `HeteroData`-shaped dict per PR | [README](graph_building/README.md) |
 | `graph_training/` | The GNN, training loop, splits and tuning | [README](graph_training/README.md) |
 | `graph_visualization/` | Renders a graph to PNG for inspection | see below |
@@ -37,6 +38,8 @@ read `config/pipeline_config.yml`.
 | `prepare_prs_with_files.py` | Builds `PRs_With_Files_*`: copies PRs present in `ML_Features_*`, then fetches per-commit file data |
 | `dual_api_fetcher.py` | GitHub REST plus GraphQL fetcher with multi-token rotation. Supplies commit file lists |
 | `utils.py` | `save_graph` / `load_graph`, file-type helpers, and the collection-name resolvers |
+| `graph_schema.py` | The version 6 graph layout (node and edge types, columns) and a digest that tells whether two graphs are the same. Needs only numpy |
+| `run_tests.py` | Runs the unit tests of `ast_pipeline`, `graph_building`, `graph_training` and the study, each in its own process |
 
 ### Collection naming
 
@@ -73,12 +76,11 @@ does work at import time, so it will fail unless that exact file exists. Low val
 
 ## What is coming
 
-Two changes are planned here and are not yet implemented.
+**Built: method and AST nodes, and both sides of every changed file.** `build_all_graphs.py --code-nodes`
+adds a `method` node per changed method and the pruned change as `ast` nodes beneath it, read from both
+versions of each Java file in a local clone. The model has the readout that pools each node type
+separately. See the graph_building and graph_training READMEs, and
+`docs/studies/S9_BUILD_PLAN.md` for the decisions.
 
-**Method and AST nodes.** A `method` node per changed method, and the pruned change subtree as `ast`
-nodes beneath it, with a readout that pools each node type separately. Design in
-`docs/design/EXTENDING_THE_GNN.md` section 5.
-
-**Base-side file retrieval.** `graph_building/file_content_fetcher.py` only ever fetches the *head*
-blob. There is no base or parent version anywhere in the inherited code, and AST diffing needs both.
-This has to be built from scratch.
+**Not built yet:** the counterfactual explainer, and dependence edges inside methods
+(`docs/design/EXTENDING_THE_GNN.md` section 5.4.4).

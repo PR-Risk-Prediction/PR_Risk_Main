@@ -56,6 +56,7 @@ Decisions with their reasoning, not descriptions of existing code.
 
 | Document | Covers |
 |---|---|
+| [S9_BUILD_PLAN.md](studies/S9_BUILD_PLAN.md) | The method and AST nodes in the graph: decisions, what was built, tests, and the commands to build, train and score |
 | [EMPIRICAL_STUDY_DESIGN.md](studies/EMPIRICAL_STUDY_DESIGN.md) | The empirical study that tests our methodology: what the model relies on, and whether its explanations reach the code a later fix changed. PDF edition: [Empirical_Study_Design.pdf](studies/Empirical_Study_Design.pdf), built from [report_src/](studies/report_src/) |
 | [Process_Features_Two_Head_Design.pdf](studies/Process_Features_Two_Head_Design.pdf) | Discussion paper of 13 October 2026: why author and history signals stay in the model but leave the explanation |
 

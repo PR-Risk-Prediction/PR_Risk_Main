@@ -1,20 +1,22 @@
 # S9 plan: method and AST nodes in the graph
 
-**Status:** plan for review, 24 November 2026. No code has changed yet. Once the team agrees, Claude
-builds it with tests. The long graph build and the training runs stay commands for a team member to run.
+**Status:** built and tested, 25 November 2026, on branch `feature/s9-code-nodes`. What remains are the
+long runs of [section 6](#6-what-a-team-member-runs): the full graph build, the copy to the server and the
+training. A team member runs them.
 
 **Where it sits:** step S9 of the [empirical study](EMPIRICAL_STUDY_DESIGN.md#13-order-of-work). S11
 (RQ4) and S12 (RQ5) need its graphs and its trained model. It implements
 [EXTENDING_THE_GNN.md §5](../design/EXTENDING_THE_GNN.md#5-idea-2--one-unified-graph) and
 [NODE_FEATURE_DESIGN.md](../impl/Graph/NODE_FEATURE_DESIGN.md).
 
-**Decided:** D2 (file and commit nodes follow the real change) was chosen on 24 November 2026. Every
-other decision is a proposal that stands unless someone objects. S9 is also meant to become a step of
-the main project pipeline, not only of the study, so its detailed implementation plan is made next.
+**Decided:** D2 (file and commit nodes follow the real change) was chosen on 24 November 2026. The other
+decisions stand. S9 is a step of the main project pipeline, not only of the study. So it also has a
+function that builds one PR's graph, a command that scores one PR, and storage as one pickle per PR with a
+small index row in MongoDB. These were chosen on the same day.
 
 ---
 
-## 1. What exists and what is missing
+## 1. What existed before S9, and what was missing
 
 | Part | State |
 |---|---|
@@ -183,21 +185,27 @@ The flag is recorded with the graph.
 
 - One pickle per PR, as in Stage 1, in `study/graphs/kafka_S9/`. Spans are integer arrays, not one
   dictionary per node.
-- Each graph carries `graph_version = "6.0-code-nodes"` and a build record: the kind vocabulary
-  digest, the added-files flag, the lizard version, the PR's base and head, and the git commit of the
-  code. The loader refuses a folder that mixes versions.
-- `requirements-graph.txt` pins lizard 1.21.0, but the laptop's `.venv` has 1.24.0. The build
-  installs the pinned version first.
-- The provisional estimate is about 1 GB for Kafka. The laptop has 8.5 GB free and the server about
-  23 GB.
+- MongoDB gets only a small index row per PR, and only when the build saves to MongoDB. The graphs
+  themselves are the pickles.
+- Each graph carries `graph_version = "6.0-code-nodes"` and a build record: the digests of the schema, the
+  graph-shaping source files, the configuration and the tool versions, the kind vocabulary digest, the
+  added-files flag, the lizard, tree-sitter and git versions, the PR's base and head, and the git commit of
+  the code. The loader refuses a folder that mixes versions or builds.
+- A rerun of the build keeps a PR's graph only if all of those digests are the same. A PR that fails on a
+  rerun has its old graph renamed to `PR_<n>.pkl.stale`.
+- `requirements-graph.txt` pins lizard 1.21.0. The laptop's `.venv` had 1.24.0, and one of four PRs built
+  with both versions had a method whose token counts differed. The build refuses a version that is not the
+  pinned one.
+- From a 49-PR smoke build, the corpus should take about 1 GB (0.2 MB per graph on average, the largest 6 MB).
 
 ---
 
 ## 3. The runs S11 will need
 
-S9 prepares them and S11 runs them. `feature_groups.py` gets two groups, `method` and `ast`, that
-remove the whole node type with its edges. Zeroing their columns would not be enough, because the
-nodes, their number and their edges would still be there.
+S9 prepares them and S11 runs them. `feature_groups.py` has three groups for code: `method` and `ast`
+remove the whole node type with its edges, and `identifiers` removes the sub-tokens. Zeroing their columns
+would not be enough, because the nodes, their number and their edges would still be there. Keeping only
+`size`, or `process` and `size`, also removes the code, so arms A and B hold no method or ast node.
 
 | Setting | Inputs | Purpose |
 |---|---|---|
@@ -214,32 +222,45 @@ S11 and S12.
 
 ---
 
-## 4. Code changes
+## 4. What was built
 
-| File | Change |
+| Part | Where |
 |---|---|
-| `graph_building/code_nodes.py` (new) | the per-file pure function, and attaching method and ast nodes to a built graph |
-| `study/s9_build_graphs.py` (new) | the Kafka build: real change, cleaned documents, inherited builder, code nodes, build summary |
-| `study/real_pr.py` | the cleaned documents of D2 |
-| `graph_training/data_utils.py` | node and edge types read from the graph, empty types, spans, names and ids, the version check |
-| `graph_training/model_definition.py` | relations from the data, kind embedding, sub-token bags, the aggregator per relation, the width per type |
-| `graph_training/train_gnn.py` | the batch node limit, the vocabulary fit, the new options |
-| `graph_training/feature_groups.py` | the `method` and `ast` groups, widths and normalisation for the new types |
-| `study/run_gnn.py` | configuration S9 with the settings above |
+| Version 6 schema, and a digest that tells whether two graphs are the same graph | `HeterogeneousGraphBuilding/graph_schema.py` |
+| AST pipeline fixes (issues 33 to 41, 43 and 45 to 47 of [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md)), strict checks of versions and vocabulary | `ast_pipeline/` |
+| A PR's real change from its own commits, read from the clone | `ast_pipeline/source_provider.py` (`PRClone`) |
+| The stored documents made consistent with the real change (D2) | `graph_building/real_change.py` |
+| The per-file function of D10, and attaching its nodes to a graph | `graph_building/code_nodes.py` |
+| One PR's graph, used by the build, the score command and later the explainer | `graph_building/pr_graph.py` (`build_pr_graph`) |
+| The Kafka build: pickles, summary, restart, two processes | `graph_building/build_code_graphs.py`, called by `build_all_graphs.py --code-nodes` |
+| Loading version 6 graphs, with checks on version, widths, edges and builds | `graph_training/code_graph_data.py` |
+| The sub-token vocabulary of D4 | `graph_training/token_vocabulary.py` |
+| Kind embedding, token bag, relations from the data, width and aggregator per relation | `graph_training/model_definition.py` |
+| Batches with the node limit of D8 | `graph_training/batching.py` |
+| Groups and normalisation for the code types (D9) | `graph_training/feature_groups.py` |
+| Training with all of the above, and the run record | `graph_training/train_gnn.py` |
+| Reloading a run, and scoring one PR | `graph_training/trained_run.py`, `graph_training/score_pr.py` |
+| Configuration S9 with the settings above | `study/run_gnn.py` |
+| Checks on real data | `study/s9_checks.py` |
 
-The inherited four-type path stays as it is, so Stage 1's runs reproduce unchanged.
+The inherited four-type path stays as it is. `study/tests` and the tests of the training folder lock it:
+the same Stage 1 commands, the same model parameters and scores, the same normalisation. A Stage 1
+training run gives byte-identical predictions and weights before and after S9.
 
 ---
 
 ## 5. Tests
 
-Unit tests, with no database:
+The unit tests run with `python HeterogeneousGraphBuilding/run_tests.py`. They need no database:
 
 1. **Determinism.** The same base and head bytes give identical arrays twice. This is the explainer's
    first test.
 2. **Wiring.** Every ast node has exactly one `in_method` edge, `child_of` forms a tree inside each
    method, every reverse edge is the exact transpose of its relation, and each method points to the
-   file node with its path, renames included.
+   file node with its path, renames included. A method whose old and new declarations the differ did not
+   pair has two trees, rooted at its old declaration and at its new one (142 of 90,463 methods with ast
+   nodes in the final build). In 137 of them the new tree still holds parts of the old body that the
+   differ matched.
 3. **No Java.** A PR with only non-Java files gives empty method and ast types of the right width. The
    loader keeps it, and the model gives a presence flag of 0.
 4. **Batches.** Every graph is in exactly one batch per epoch, no batch passes the node limit except a
@@ -249,26 +270,55 @@ Unit tests, with no database:
 6. **Settings.** Each setting removes exactly the intended columns and node types.
 7. **Stage 1 unchanged.** A Stage 1 graph loads and scores as before.
 
-Checks on real data, run by the build:
+Checks on real data, with `study/s9_checks.py`:
 
-8. **Rebuild.** 50 PRs are built twice, and the pickles must be identical.
+8. **Rebuild.** 50 PRs are built again, in a fresh process. Every graph must be identical.
 9. **Inherited part.** For single-commit PRs, the four inherited types equal the Stage 1 graph, up to
    file order, apart from the commit SHAs and paths that D3 adds.
+10. **Stage 1 builder.** 50 Stage 1 graphs are built again and must equal the stored ones.
+11. **No file left out.** Every Java file without a method node changed only comments, whitespace or a
+    stray semicolon (`s9_checks.py unseen`).
+12. **No method left out.** Every method of every changed Java file is compared before and after, token by
+    token and without the differ. Each one whose code changed must have a method node. Unchanged methods that
+    have one are counted (`s9_checks.py methods`).
+
+The checks found five defects in the graph code on 25 November 2026
+([KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) issues 43 to 47). All are fixed and tested, and every fix came before
+any training.
+
+| Build | Result | Found by its checks |
+|---|---|---|
+| First | 4,395 graphs, 4 counted skips, 0 errors, 68 minutes, 794 MB | Edits to whitespace inside string literals were ignored, and 15 Java files had no other change (43). Two Java files ported from Scala were compared with their Scala source (44) |
+| Second | The same counts. The fixes changed the nodes of 27 PRs | A keyword next to an annotation could change unseen (45). 121 of 46,079 changed methods only lost code to another method and had no node (46). 4% of the methods had no lizard numbers or those of another method (47) |
+| Third | 4,395 graphs, 4 counted skips, 0 errors, 58 minutes, 794 MB. Against the second build, 94 PRs gained 135 method nodes and 181 PRs gained 510 AST nodes, and no other count changed | Nothing. Every check passes (`study/data/S9_build_check.md`) |
+
+The third build ran on the fixed code, so one version of the code made all the graphs.
 
 ---
 
 ## 6. What a team member runs
 
-| Step | Where | Command | Time |
-|---|---|---|---|
-| Build | laptop, which holds MongoDB and the clone | `python study/s9_build_graphs.py --out study/graphs/kafka_S9 --work-db-name prrisk_study` | about 3 hours or less (0.39 PR per second in the provisional run, on more files). It can be stopped and started again |
-| Copy | laptop to server | `tar cf - study/graphs/kafka_S9 \| ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xf -"` | minutes |
-| Smoke test and timing | server | `python study/run_gnn.py --config S9 --settings D --seeds 42 --epochs 2` | minutes |
-| D6 check | server | `python study/run_gnn.py --config S9 --settings D,D_mean --seeds 42-44` | timed by the smoke test |
-| Extended model | server | `python study/run_gnn.py --config S9 --settings D` | 5 seeds, timed by the smoke test |
+All commands run from the repository root with the `.venv`, except the build, which runs from
+`HeterogeneousGraphBuilding/graph_building`.
 
-Before any training on the laptop, close Chrome and Steam. On the server, check `nvidia-smi` first,
-because the GPU is shared.
+| # | Where | Step | Command |
+|---|---|---|---|
+| 1 | laptop | Pinned packages | `python -m pip install lizard==1.21.0` |
+| 2 | laptop | Full build, about an hour, restartable | `python build_all_graphs.py --db-name prism_kafka_test --repo-owner apache --repo-name kafka --output-dir ../../study/graphs/kafka_S9 --no-save-to-mongo --work-db-name prrisk_study --pr-list ../../study/data/kafka_prs.csv --code-nodes --repo-path ../../repos/kafka_repo` |
+| 3 | laptop | Build report | `python build_all_graphs.py --db-name prism_kafka_test --repo-owner apache --repo-name kafka --output-dir ../../study/graphs/kafka_S9 --summarise` |
+| 4 | laptop | Checks, then `study/data/S9_build_check.md` | `python study/s9_checks.py rebuild --n 50`, then `inherited`, `unseen`, `methods`, `legacy --n 50` and `summary` |
+| 5 | laptop | Copy to the server, minutes | `tar cf - study/graphs/kafka_S9 \| ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xf -"` |
+| 6 | server | Smoke test and timing, after updating the code there (`git pull` or the copy in [study/README.md](../../study/README.md)) and `nvidia-smi` | `python study/run_gnn.py --config S9 --settings D --seeds 42 --epochs 2 --out study/outputs/gnn_smoke` |
+| 7 | server | D6 check | `python study/run_gnn.py --config S9 --settings D,D_mean --seeds 42-44`, then `python study/s9_checks.py d6` |
+| 8 | server | Extended model, 5 seeds | `python study/run_gnn.py --config S9 --settings D` |
+| 9 | laptop | Score one PR with a trained run | `python HeterogeneousGraphBuilding/graph_training/score_pr.py --pr 4455 --db-name prism_kafka_test --repo-owner apache --repo-name kafka --repo-path repos/kafka_repo --run-dir study/outputs/gnn/S9/D/seed42` |
+
+- **Before a build on the laptop:** close Chrome and Steam, and check free disk (about 1 GB of pickles). Two
+  processes (`--parallel --workers 2`) are faster and need more memory.
+- **On the server:** check `nvidia-smi` first, because the GPU is shared.
+- **Peak memory and epoch time** are in each run's `run.json` (`peak_gpu_mb`, `epoch_seconds`).
+- **Score command:** it refuses a run built with other versions, schema or kind vocabulary, and warns when
+  the graph-building code has changed since the run.
 
 ---
 
@@ -281,3 +331,5 @@ because the GPU is shared.
 - A new measurement report. The build summary gives the size distribution on the real change, which
   replaces the provisional counts in
   [AST_CORPUS_MEASUREMENT.md](../impl/AST/AST_CORPUS_MEASUREMENT.md).
+- Feature extraction for PRs that are not labelled, and a service. The score command works on PRs already
+  collected in MongoDB.

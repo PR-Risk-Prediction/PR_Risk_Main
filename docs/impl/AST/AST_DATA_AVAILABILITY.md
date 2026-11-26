@@ -4,6 +4,12 @@
 > one question with measured evidence, lays out the options, and ends with the choices that need to
 > be made before an implementation plan can be written.
 >
+> **Update, November 2026.** Section 7 below proposes the merge base as the before version. Graph builds do
+> not use it any more. S4 found that the stored file lists of 1,085 of 4,395 PRs hold files the PR never
+> changed. S9 finds the base and head from the PR's own commits and reads the changed files from
+> `git diff -M base head` (`ast_pipeline/source_provider.py`, `PRClone`, and decision D1 of
+> [S9_BUILD_PLAN.md](../../studies/S9_BUILD_PLAN.md)).
+>
 > Design context: [EXTENDING_THE_GNN.md §5](../../design/EXTENDING_THE_GNN.md#5-idea-2--one-unified-graph).
 > Everything measured below came from the live `prism_kafka_test` database and the local clones under
 > `Seniors/Prism_Backup_Final/repos/`, on 2026-09-14.

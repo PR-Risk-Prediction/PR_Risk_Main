@@ -167,18 +167,21 @@ OUTPUT method_nodes[], ast_nodes[], edges[]
 ### 2.3 Five things that need a defined answer, not a default
 
 **Where the ancestor walk stops when there is no enclosing method.** Field declarations, imports,
-annotations and static initialisers have no method ancestor. Proposal: attach them to a synthetic
+annotations and static initialisers have no method ancestor. They attach to a synthetic
 `method` node per file called `<file-scope>`, so the graph shape stays uniform and the reviewer
-report can still say "outside any method". Needs confirming, it is the simplest option and not
-obviously the right one.
+report can still say "outside any method". **Built in S9 (November 2026):** that node has
+`is_file_scope = 1`, its lizard columns (complexity, size, tokens, parameters) are 0, and its nesting
+depth ignores method declarations. It keeps only nodes outside every changed method, so a retained syntax
+node belongs to exactly one method.
 
 **How a method is identified across the two sides.** Signature matching alone breaks on parameter
 changes; position matching breaks on moves. Use GumTree's own mapping, which is what it is for, and
 fall back to qualified-name matching when the mapping is absent.
 
 **What counts as a parse failure.** tree-sitter always returns a tree, with `ERROR` nodes where it
-could not parse. A threshold on ERROR coverage is needed. Measure the distribution before choosing
-one, the same discipline as the node-count cap.
+could not parse. The budget is 20% of the file (`DEFAULT_ERROR_BUDGET`). The first corpus run measured no
+failures over 147,817 Kafka file versions. **As built:** over the budget, all measurements are 0 except
+`is_file_scope` and the file flags, `parse_ok` is 0, and the file has no ast nodes.
 
 **No size cap.** Per [EXTENDING_THE_GNN §5.4.2](../../design/EXTENDING_THE_GNN.md#542-does-it-need-bounding-at-all).
 Measure the distribution first and handle the tail with node-budget batching.
@@ -236,9 +239,9 @@ code.
 |---|---|---|
 | File not in the clone | should be zero after the refs/pull fetch | fall back to the HTTP fetcher, log it |
 | Parse produces ERROR nodes | unknown, measure it | `parse_ok = 0`, zeroed measurements, no ast nodes |
-| Renamed file, no `previous_filename` | 1,419 Kafka rows today | treat as added until the field is collected, record the bias |
+| Renamed file, no `previous_filename` | 1,419 Kafka rows today | S9 reads the old path from `git diff -M` on the PR's own commits, so a renamed file is compared with its old version |
 | PR touches no Java file | around 12% of file rows are non-JVM | no method or ast nodes, presence flag handles it |
-| Method too large to diff in reasonable time | rare | time budget per file, then `parse_ok = 0` |
+| File too large for full matching | rare: 8 of 6,149 Java files at trunk | above 30,000 nodes the bottom-up phase is skipped, and the nodes carry a `degraded` flag |
 
 ---
 
@@ -252,8 +255,8 @@ report prints.
 | **Complexity** | `cyclomatic_before`, `cyclomatic_after`, `cyclomatic_delta` | lizard | CK metrics, Xu's `ck` baseline |
 | **Size** | `nloc_before`, `nloc_after`, `token_count_before`, `token_count_after`, `token_count_delta` | lizard | Kamei LA/LD/LT at method scale |
 | **Shape** | `n_params_before`, `n_params_after`, `max_depth_before`, `max_depth_after` | lizard, parser | `Excessive Parameter List`, indentation (Zhao cat. 8) |
-| **Relative churn** | `(added + deleted) / nloc_before` | derived | Zhao B13, and Fukushima replaced raw LA/LD with exactly this |
-| **Edit summary** | `n_inserted`, `n_deleted`, `n_updated`, `n_moved`, `subtree_size` | tree diff | JITGNN change subtree |
+| **Relative churn** | `(inserted + deleted + updated + moved) / (nodes before + nodes after)`, in named syntax nodes, 0 to 1, and 1 for an added or deleted method | derived | Zhao B13, and Fukushima replaced raw LA/LD with exactly this. An earlier version divided nodes by lizard lines |
+| **Edit summary** | `n_inserted`, `n_deleted`, `n_updated`, `n_moved`, `subtree_size`. `n_moved` counts both ends of a move: what moved in or within the method, and what left for another method | tree diff | JITGNN change subtree |
 | **Kind histogram** | `n_IfStatement`, `n_TryStatement`, `n_CatchClause`, `n_Loop`, `n_Return`, `n_MethodInvocation` | parser | Xu's `ck` extras: quantity of returns, quantity of loops |
 | **Entropy** | `change_entropy` over the method's changed lines | derived | Kamei `Entropy`, re-derived at method scale |
 | **Status** | `change_kind`, `parse_ok` | tree diff | ours |
@@ -262,6 +265,15 @@ report prints.
 | **Broadcast context** | the PR node's context vector, concatenated | copy | **Xu §10.4**, the LDA topic attached to every node |
 
 About 30 numbers plus the identity and context vectors.
+
+**On lizard (built in S9, November 2026).** lizard measures each method on its own text, without its
+annotations. Run on the whole file, it lost every method annotated like `@Test(expected = X.class)` and some
+methods of anonymous classes, and the number of code lines was wrong or missing for 4% of the methods. On its
+own text it is missing for 0.1%. A method without a body has no measurements.
+
+**On code that moves between methods.** A moved node is drawn once, in the method where it arrived, with both
+spans. The method it left has a node too, even if nothing else in it changed. In that case it has no `ast`
+nodes of its own, only `n_moved`, its measurements and its name.
 
 **On the identity text.** Xu gives the exact AST paths to extract these, which is a recipe we can
 follow directly: `MethodDeclaration-SimpleName` for the method name,
