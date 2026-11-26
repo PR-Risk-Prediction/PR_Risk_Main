@@ -574,6 +574,15 @@ A one-line hint comment before the gap ("return early if the state is invalid") 
 and declined. It would raise the share of useful proposals, but we would then be choosing which
 kinds of statement get tried. Both stay possible later arms.
 
+**Revisited on 24 November 2026.** The team raised a concern in the methodology document: these
+generators propose only small, local edits, while a developer's real fix may span several methods or
+files. The empirical study's Stage 3 therefore measures a large language model given the code context
+and a factual explanation against the generators above, together with a masked language model and the
+fix templates of program repair
+([RQ6 in EMPIRICAL_STUDY_DESIGN.md](../studies/EMPIRICAL_STUDY_DESIGN.md#15-rq6-stage-3-which-candidate-generators-make-the-best-counterfactuals)).
+Its Section 15.3 reviews the published ways of proposing edits and how each fits this design. Version
+one stays as designed until that evidence is in.
+
 **Contamination.** Kafka's history is very likely in the code model's training data. It may
 therefore reproduce the real later fix from memory, which would make an insertion look like
 excellent localisation for the wrong reason. D4 reports the insertion arm separately, and flags any
@@ -1466,6 +1475,10 @@ size.
 | D6 | Usefulness | Developer study: counterfactual hint against factual highlight, static-analysis warnings, and nothing. Tasks: find the line the eventual fix changed; rate actionability and trust |
 | D7 | Cost | Evaluations and seconds per target, by PR size, including failures, timeouts and the tier reached |
 | D8 | Size confound | Share of counterfactuals labelled size-driven, by edit kind; success rates within churn quartiles |
+
+**Generators compared.** D1 to D4, D7 and D8 split by candidate generator, including a large
+language model given the code context, are the empirical study's RQ6 (Stage 3,
+[EMPIRICAL_STUDY_DESIGN.md Section 15](../studies/EMPIRICAL_STUDY_DESIGN.md#15-rq6-stage-3-which-candidate-generators-make-the-best-counterfactuals)).
 
 **Baselines.** Random edits under the same policy and budget. Revert-only greedy search. A
 CFExplainer-style edge mask, adapted from node to graph classification. A CF²-style joint edge and

@@ -5,7 +5,7 @@ Model definition for heterogeneous GNN training.
 from __future__ import annotations
 
 import warnings
-from typing import Dict
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import torch
 import torch.nn as nn
@@ -24,6 +24,23 @@ from torch_geometric.nn import (
 # would wash it out. A mean over 468 `ast` nodes gives each one 1/468; a max
 # does not divide at all. Measured in docs/impl/AST/AST_CORPUS_MEASUREMENT.md.
 MEAN_MAX_TYPES = ("method", "ast")
+
+EdgeType = Tuple[str, str, str]
+
+# The full 10-edge legacy schema, in the order the inherited model always built its convolutions. Kept
+# as the default so a legacy config's parameter order, and so its state_dict keys, never change.
+_LEGACY_EDGE_TYPES: Tuple[EdgeType, ...] = (
+    ("file", "modified_by", "commit"),
+    ("commit", "rev_modified_by", "file"),
+    ("commit", "belongs_to", "pr"),
+    ("pr", "rev_belongs_to", "commit"),
+    ("author", "authored", "commit"),
+    ("commit", "rev_authored", "author"),
+    ("author", "created", "pr"),
+    ("pr", "rev_created", "author"),
+    ("file", "relates_to", "file"),
+    ("pr", "similar_to", "pr"),
+)
 
 
 class HeteroGNN(nn.Module):
@@ -60,6 +77,17 @@ class HeteroGNN(nn.Module):
     arm B0a, `per_type` is arm B0b, and every later arm compares against B0b.
 
     See docs/design/EXTENDING_THE_GNN.md section 5.5.
+
+    **Code nodes (S9, version 6 graphs).** `edge_types`, `hidden_dims`,
+    `relation_aggr`, `num_kinds` and `token_vocab_size` are all None by default,
+    which is the legacy configuration: every module is built exactly as before
+    S9, with the same parameters in the same order, so an old checkpoint and an
+    old state_dict still load. `num_kinds` adds a learned embedding of the ast
+    node's kind id, concatenated to its raw features before projection.
+    `token_vocab_size` adds one EmbeddingBag, shared by method and ast, over
+    each node's sub-tokens (mean of the non-padding ones). These modules are
+    created after the classifier, again so a legacy config's module order and
+    state_dict never change.
     """
 
     def __init__(
@@ -72,18 +100,29 @@ class HeteroGNN(nn.Module):
         conv_type: str = "sage",
         sage_aggr: str = "mean",
         readout: str = "pr_only",
+        *,
+        edge_types: Optional[Sequence[EdgeType]] = None,
+        hidden_dims: Optional[Dict[str, int]] = None,
+        relation_aggr: Optional[Dict[str, str]] = None,
+        num_kinds: Optional[int] = None,
+        kind_dim: int = 32,
+        token_vocab_size: Optional[int] = None,
+        token_dim: int = 32,
     ):
         super().__init__()
 
         if readout not in {"pr_only", "per_type"}:
             raise ValueError(f"Unsupported readout: {readout}")
 
+        self.node_feature_dims = dict(node_feature_dims)
         self.node_types = list(node_feature_dims.keys())
         # Concatenation order has to be stable across runs, so it is sorted
         # rather than left to dict insertion order.
         self.readout_types = sorted(self.node_types)
         self.readout = readout
         self.hidden_dim = hidden_dim
+        self.hidden_dims = dict(hidden_dims) if hidden_dims else {}
+        self.relation_aggr = dict(relation_aggr) if relation_aggr else {}
 
         # The commonest way to waste a training run is to add node types and
         # leave the readout on pr_only, where they sit outside num_layers hops
@@ -107,46 +146,48 @@ class HeteroGNN(nn.Module):
         self.sage_aggr = sage_aggr
 
         # projecttion of input dimension to the hiddren dimesion used in GNN
-        # each node type get different type of compression.
+        # each node type get different type of compression. ast and method
+        # inputs also carry their kind/token embedding once those modules
+        # exist below, so their projection's input width already counts it.
         self.input_projs = nn.ModuleDict()
         for node_type, in_dim in node_feature_dims.items():
+            extra = 0
+            if node_type == "ast" and num_kinds is not None:
+                extra += kind_dim
+            if node_type in ("method", "ast") and token_vocab_size is not None:
+                extra += token_dim
+            dim = self._dim(node_type)
             self.input_projs[node_type] = nn.Sequential(
-                nn.Linear(in_dim, hidden_dim),
+                nn.Linear(in_dim + extra, dim),
                 nn.ReLU(),
                 # nn.Dropout(dropout),
-                nn.Linear(hidden_dim, hidden_dim),
+                nn.Linear(dim, dim),
             )
 
         self.convs = nn.ModuleList()
 
-        self.edge_types = [
-            ("file", "modified_by", "commit"),
-            ("commit", "rev_modified_by", "file"),
-            ("commit", "belongs_to", "pr"),
-            ("pr", "rev_belongs_to", "commit"),
-            ("author", "authored", "commit"),
-            ("commit", "rev_authored", "author"),
-            ("author", "created", "pr"),
-            ("pr", "rev_created", "author"),
-            ("file", "relates_to", "file"),
-            ("pr", "similar_to", "pr"),
-        ]
+        self.edge_types = list(edge_types) if edge_types is not None else list(_LEGACY_EDGE_TYPES)
 
         if conv_type not in {"sage", "gat"}:
             raise ValueError(f"Unsupported conv_type: {conv_type}")
         if conv_type == "sage" and sage_aggr not in {"mean", "max", "lstm"}:
             raise ValueError(f"Unsupported SAGE aggregator: {sage_aggr}")
+        for rel, agg in self.relation_aggr.items():
+            if agg not in {"mean", "max", "lstm"}:
+                raise ValueError(f"Unsupported SAGE aggregator for relation {rel}: {agg}")
 
         for _ in range(num_layers):
             conv_dict = {}
             for edge_type in self.edge_types:
+                src, rel, dst = edge_type
+                d_src, d_dst = self._dim(src), self._dim(dst)
                 if conv_type == "sage":
                     conv_dict[edge_type] = SAGEConv(
-                        (hidden_dim, hidden_dim), hidden_dim, aggr=sage_aggr
+                        (d_src, d_dst), d_dst, aggr=self.relation_aggr.get(rel, sage_aggr)
                     )
                 elif conv_type == "gat":
                     conv_dict[edge_type] = GATConv(
-                        (hidden_dim, hidden_dim), hidden_dim, heads=1, add_self_loops=False
+                        (d_src, d_dst), d_dst, heads=1, add_self_loops=False
                     )
             self.convs.append(HeteroConv(conv_dict, aggr="sum"))
 
@@ -165,16 +206,54 @@ class HeteroGNN(nn.Module):
             nn.Linear(32, num_classes),
         )
 
+        # Built only here, after the classifier, and only when configured: a legacy config (every
+        # argument above defaulted) constructs none of this, so its parameters and their order never
+        # change.
+        self.num_kinds = num_kinds
+        self.kind_dim = kind_dim
+        self.kind_embedding = nn.Embedding(num_kinds, kind_dim) if (
+            num_kinds is not None and "ast" in self.node_types) else None
+        self.token_vocab_size = token_vocab_size
+        self.token_dim = token_dim
+        self.token_bag = nn.EmbeddingBag(token_vocab_size, token_dim, mode="mean", padding_idx=0) if (
+            token_vocab_size is not None and any(t in self.node_types for t in ("method", "ast"))) else None
+
+    def _dim(self, node_type: str) -> int:
+        """A node type's hidden width: hidden_dims overrides it, e.g. {"ast": 32}."""
+        return self.hidden_dims.get(node_type, self.hidden_dim)
+
+    @property
+    def config(self) -> Dict[str, Any]:
+        """Every argument needed to rebuild this model, as plain JSON types, for run.json and checkpoints."""
+        return {
+            "node_feature_dims": dict(self.node_feature_dims),
+            "hidden_dim": self.hidden_dim, "num_layers": self.num_layers,
+            "dropout": self.dropout, "conv_type": self.conv_type, "sage_aggr": self.sage_aggr,
+            "readout": self.readout, "edge_types": [list(e) for e in self.edge_types],
+            "hidden_dims": dict(self.hidden_dims) or None, "relation_aggr": dict(self.relation_aggr) or None,
+            "num_kinds": self.num_kinds, "kind_dim": self.kind_dim,
+            "token_vocab_size": self.token_vocab_size, "token_dim": self.token_dim,
+        }
+
+    @classmethod
+    def from_config(cls, config: Dict[str, Any]) -> "HeteroGNN":
+        """Rebuild the model a `.config` describes. Used to reload a run without its original arguments."""
+        c = dict(config)
+        edge_types = c.pop("edge_types", None)
+        if edge_types is not None:
+            c["edge_types"] = [tuple(e) for e in edge_types]
+        return cls(num_classes=2, **c)
+
     def _compute_readout_dim(self) -> int:
         """Width of the vector the classifier sees."""
         if self.readout == "pr_only":
-            return self.hidden_dim
+            return self._dim("pr")
 
-        width = self.hidden_dim  # h_pr_main
+        width = self._dim("pr")  # h_pr_main
         for node_type in self.readout_types:
-            width += self.hidden_dim  # mean
+            width += self._dim(node_type)  # mean
             if node_type in MEAN_MAX_TYPES:
-                width += self.hidden_dim  # max
+                width += self._dim(node_type)  # max
         width += len(self.readout_types)  # one presence flag per type
         return width
 
@@ -231,7 +310,7 @@ class HeteroGNN(nn.Module):
                 # No nodes of this type anywhere in the batch. Emitting zeros
                 # rather than skipping keeps the vector a fixed width, which is
                 # what lets a PR with no Java stay in the dataset at all.
-                zeros = torch.zeros((n_graphs, self.hidden_dim), device=device)
+                zeros = torch.zeros((n_graphs, self._dim(node_type)), device=device)
                 parts.append(zeros)
                 if node_type in MEAN_MAX_TYPES:
                     parts.append(zeros)
@@ -252,15 +331,33 @@ class HeteroGNN(nn.Module):
 
         return torch.cat(parts + flags, dim=1)
 
+    def _augmented_input(self, data: HeteroData, node_type: str) -> torch.Tensor:
+        """
+        The raw node features, with the kind embedding and token bag this model uses appended for
+        ast and method nodes. A legacy config has neither module, so this is exactly
+        `data[node_type].x` for every legacy node type.
+        """
+        x = data[node_type].x
+        if node_type == "ast" and self.kind_embedding is not None:
+            x = torch.cat([x, self.kind_embedding(data["ast"].kind)], dim=-1)
+        if node_type in ("method", "ast") and self.token_bag is not None:
+            if not hasattr(data[node_type], "tok"):
+                raise ValueError(
+                    f"{node_type} nodes have no 'tok': apply the run's token vocabulary first "
+                    "(token_vocabulary.TokenVocabulary.apply)"
+                )
+            x = torch.cat([x, self.token_bag(data[node_type].tok)], dim=-1)
+        return x
+
     def forward(self, data: HeteroData) -> torch.Tensor:
         device = data.y.device
 
         x_dict = {}
         for node_type in self.node_types:
             if node_type in data.x_dict:
-                x_dict[node_type] = self.input_projs[node_type](data[node_type].x)
+                x_dict[node_type] = self.input_projs[node_type](self._augmented_input(data, node_type))
             else:
-                x_dict[node_type] = torch.zeros((0, self.hidden_dim), device=device)
+                x_dict[node_type] = torch.zeros((0, self._dim(node_type)), device=device)
 
         for conv in self.convs:
             edge_index_dict = {}

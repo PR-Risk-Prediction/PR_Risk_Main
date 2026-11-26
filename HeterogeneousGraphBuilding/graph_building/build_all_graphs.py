@@ -218,8 +218,8 @@ def _build_single_pr_worker(args_tuple):
         if config.get('verify_edges', True):
             _verify_graph_edges(graph, config['use_file_file_edges'])
         
-        # Serialize for MongoDB
-        mongo_graph = _serialize_graph_for_mongo(graph)
+        # Serialize for MongoDB, only when the graph goes there
+        mongo_graph = _serialize_graph_for_mongo(graph) if save_to_mongo else None
         
         output_path = None
         if config['save_to_disk']:
@@ -439,7 +439,7 @@ class GraphBuilder:
             if self.verify_edges:
                 _verify_graph_edges(graph, self.use_file_file_edges)
             
-            mongo_graph = self._serialize_graph_for_mongo(graph)
+            mongo_graph = self._serialize_graph_for_mongo(graph) if self.save_to_mongo else None
             output_path = None
             if self.save_to_disk:
                 output_path = self.output_dir / f"PR_{pr_number}.pkl"
@@ -754,7 +754,23 @@ def main():
                        help='Use parallel processing for faster builds')
     parser.add_argument('--workers', type=int, default=None,
                        help='Number of parallel workers (default: CPU count)')
-    
+    code = parser.add_argument_group(
+        'code nodes (S9)',
+        'Graph version 6: method and AST nodes from each PR\'s real change, read from a local clone with '
+        'the PR heads under refs/prrisk/pr/<n> (tools/fetch_pr_refs.py). Builds the inherited part as '
+        'model A does. Graphs are stored as pickles; MongoDB gets a small index row per PR. '
+        'See docs/studies/S9_BUILD_PLAN.md.')
+    code.add_argument('--code-nodes', action='store_true', default=False,
+                      help='Build version 6 graphs with method and AST nodes')
+    code.add_argument('--repo-path', type=str, default=None,
+                      help='Local git clone of the repository (required with --code-nodes)')
+    code.add_argument('--allow-version-mismatch', action='store_true', default=False,
+                      help='Build even if lizard or tree-sitter differ from requirements-graph.txt '
+                           '(the versions are recorded in every graph)')
+    code.add_argument('--summarise', action='store_true', default=False,
+                      help='Only summarise an existing version 6 build in --output-dir '
+                           '(build_summary.json and build_summary.md)')
+
     args = parser.parse_args()
     
     # Auto-detect worker count if parallel mode enabled
@@ -776,7 +792,11 @@ def main():
             else:
                 pr_list = [int(line.strip()) for line in f if line.strip()]
         logger.info(f"Restricting the build to {len(pr_list)} PRs from {args.pr_list}")
-    
+
+    if args.code_nodes or args.summarise:
+        from build_code_graphs import run_code_build
+        return run_code_build(args, pr_list)
+
     # Create graph builder
     builder = GraphBuilder(
         db_name=args.db_name,
@@ -833,4 +853,4 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main() or 0)

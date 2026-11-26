@@ -439,8 +439,8 @@ graph TD
 ```
 
 Only files that the PR actually changed get `method` nodes, and only for the methods the PR touched —
-`File 2` gets none here because the PR changed it in a way that touched no method body (an import, a
-field, a comment).
+`File 2` gets none here because the PR changed only a comment in it. A change outside any method, such as
+an import or a field, goes to a `<file-scope>` method node of its file.
 
 Two granularity options. The choice matters more than anything else here, and the difference is
 easiest to see on a real example — so the rest of this section works one all the way through.
@@ -698,7 +698,11 @@ Per pull request, offline, once.
 3. **Diff the trees** with GumTree, producing an edit script of insert, delete, update and move
    actions plus a mapping between the two trees.
 4. **Find the changed methods.** A method is changed if its subtree contains at least one edited
-   node. A file changed only in imports or comments contributes no method nodes.
+   node. Comments never count as edits, so a file changed only in comments or whitespace contributes no
+   method nodes. A change outside any method, such as an import, a field or an annotation, goes to a
+   `<file-scope>` method node of its file. A method that only lost code to another method is changed as
+   well: the code is drawn where it arrived, and the method it left keeps its own node. (Built this way in
+   S9, November 2026. An earlier draft of this step left imports out.)
 5. **Prune.** For each changed method, keep every edited node, every ancestor up to the enclosing
    method declaration, and the descendants of edited nodes down to a fixed depth so that what was
    inserted is visible. Everything else is dropped. With the dependence arm on, the method's

@@ -1,9 +1,13 @@
 """
 Resolve a pull request to two commits, and serve the content of each changed file.
 
-The anchor is `merge-base(default_branch, pr_head)` to `pr_head`, not the merge
-commit. The merge commit does not exist when a pull request opens, which is when
-the model has to run, so training on it would be train and serve skew. Measured
+Graph builds use `PRClone`: the PR's real change, from the base its own commits build on to its head
+(see the section at the end of this module). `GitSourceProvider` and `versions_for_pr` take the base
+from `merge-base(default_branch, pr_head)` and the files from the stored file list. They were used
+for the first AST corpus measurement and are kept for tools/measure_ast_corpus.py.
+
+The anchor is never the merge commit. The merge commit does not exist when a pull request opens,
+which is when the model has to run, so training on it would be train and serve skew. Measured
 on Kafka, 40 percent of pull requests have no merge commit at all.
 
 Everything here reads the local clone. There are no API calls and no rate limits,
@@ -16,9 +20,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 from dataclasses import dataclass
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -67,30 +72,17 @@ class FileVersions:
         )
 
 
-class GitSourceProvider:
+class _BlobReader:
     """
-    Serves file content at arbitrary commits from a local clone.
-
-    One instance per repository. Commit lookups are cached because a pull request
-    asks for the same two commits once per changed file.
+    Read access to one local clone: git commands, and file content through a long-lived
+    `git cat-file --batch` process. Shared by GitSourceProvider and PRClone.
     """
 
-    def __init__(self, repo_path: str, default_branch: Optional[str] = None):
+    def __init__(self, repo_path: str):
         if not os.path.isdir(os.path.join(repo_path, ".git")):
             raise SourceUnavailable(f"Not a git clone: {repo_path}")
         self.repo_path = os.path.abspath(repo_path)
         self._batch: Optional[subprocess.Popen] = None
-        # Per instance, not functools.lru_cache: a cache on the method lives on
-        # the class and holds every provider alive, so __del__ never ran and the
-        # cat-file process was never closed.
-        self._merge_bases: Dict[str, str] = {}
-        self._renames: Dict[Tuple[str, str], Dict[str, str]] = {}
-        self._default_branch = default_branch or self._detect_default_branch()
-        logger.debug(
-            "GitSourceProvider on %s, default branch %s",
-            self.repo_path,
-            self._default_branch,
-        )
 
     # ---------------------------------------------------------------- internals
 
@@ -119,6 +111,160 @@ class GitSourceProvider:
         if proc.returncode != 0:
             return None
         return proc.stdout
+
+    # ---------------------------------------------------------------- content
+
+    def _batch_reader(self):
+        """
+        A long-lived `git cat-file --batch` process.
+
+        One `git show` per blob means one process spawn per blob, which is
+        expensive everywhere and particularly on Windows. Profiling the pipeline
+        showed 42 percent of its runtime going to process spawning. This keeps a
+        single process open and streams requests through it.
+
+        Started lazily, so a caller that never reads a blob never pays for it.
+        """
+        if self._batch is None:
+            self._batch = subprocess.Popen(
+                ["git", "-C", self.repo_path, "cat-file", "--batch"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        return self._batch
+
+    def file_at(self, sha: str, path: str) -> Optional[bytes]:
+        """
+        File content at a commit, or None when the path does not exist there.
+
+        None is an expected answer, not an error: an added file has no before-side
+        and a removed file has no after-side.
+        """
+        proc = self._batch_reader()
+        if proc.poll() is not None:  # died, fall back and let it restart later
+            self._discard_batch()
+            return self._git(["show", f"{sha}:{path}"], binary=True)
+
+        try:
+            proc.stdin.write(f"{sha}:{path}\n".encode("utf-8", "surrogateescape"))
+            proc.stdin.flush()
+
+            header = proc.stdout.readline()
+            if not header:
+                self._discard_batch()
+                return self._git(["show", f"{sha}:{path}"], binary=True)
+
+            parts = header.split()
+            # "<input> missing" for anything git cannot resolve, which is the
+            # normal answer for an added or removed file.
+            if len(parts) < 3 or parts[-1] in (b"missing", b"ambiguous"):
+                return None
+
+            size = int(parts[2])
+            # readline is not enough: the payload is binary and may contain
+            # newlines, so read exactly the advertised length.
+            chunks = []
+            remaining = size
+            while remaining > 0:
+                chunk = proc.stdout.read(remaining)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+            proc.stdout.read(1)  # the trailing newline git appends
+            return b"".join(chunks)
+        except (BrokenPipeError, ValueError, OSError) as exc:
+            logger.debug("cat-file batch failed for %s:%s (%s)", sha[:10], path, exc)
+            self._discard_batch()
+            return self._git(["show", f"{sha}:{path}"], binary=True)
+
+    def _discard_batch(self) -> None:
+        """
+        Kill and reap a batch process that is being replaced.
+
+        Only dropping the reference left the old process running until the
+        interpreter exited, once per failure.
+        """
+        proc, self._batch = self._batch, None
+        if proc is None:
+            return
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except Exception:  # already gone, or not ours to wait on
+            pass
+        _close_pipes(proc)
+
+    def close(self) -> None:
+        """
+        Shut the batch process down. Safe to call more than once.
+
+        Closing stdin lets git exit on its own; it is killed only if it does
+        not. Both pipes are then closed, since waiting on the process does not
+        close them.
+        """
+        proc, self._batch = self._batch, None
+        if proc is None:
+            return
+        try:
+            proc.stdin.close()
+            proc.wait(timeout=5)
+        except Exception:
+            proc.kill()
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        _close_pipes(proc)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def line_count(self, sha: str, path: str) -> int:
+        """
+        Lines in the file before the change. This is Kamei's `LT`.
+
+        Computed here because the blob is already being fetched, so it costs
+        nothing extra. See docs/impl/Feature/FEATURE_EXPANSION_AND_EXPERIMENT.md section 2.
+        """
+        content = self.file_at(sha, path)
+        if content is None:
+            return 0
+        return content.count(b"\n") + (0 if content.endswith(b"\n") else 1)
+
+
+
+class GitSourceProvider(_BlobReader):
+    """
+    Serves file content at arbitrary commits from a local clone.
+
+    One instance per repository. Commit lookups are cached because a pull request
+    asks for the same two commits once per changed file.
+    """
+
+    def __init__(self, repo_path: str, default_branch: Optional[str] = None):
+        super().__init__(repo_path)
+        # Per instance, not functools.lru_cache: a cache on the method lives on
+        # the class and holds every provider alive, so __del__ never ran and the
+        # cat-file process was never closed.
+        self._merge_bases: Dict[str, str] = {}
+        self._renames: Dict[Tuple[str, str], Dict[str, str]] = {}
+        self._default_branch = default_branch or self._detect_default_branch()
+        logger.debug(
+            "GitSourceProvider on %s, default branch %s",
+            self.repo_path,
+            self._default_branch,
+        )
 
     def _detect_default_branch(self) -> str:
         """
@@ -248,136 +394,6 @@ class GitSourceProvider:
             raise SourceUnavailable(f"Unknown commit {rev}")
         return out.decode().strip()
 
-    # ---------------------------------------------------------------- content
-
-    def _batch_reader(self):
-        """
-        A long-lived `git cat-file --batch` process.
-
-        One `git show` per blob means one process spawn per blob, which is
-        expensive everywhere and particularly on Windows. Profiling the pipeline
-        showed 42 percent of its runtime going to process spawning. This keeps a
-        single process open and streams requests through it.
-
-        Started lazily, so a caller that never reads a blob never pays for it.
-        """
-        if self._batch is None:
-            self._batch = subprocess.Popen(
-                ["git", "-C", self.repo_path, "cat-file", "--batch"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-            )
-        return self._batch
-
-    def file_at(self, sha: str, path: str) -> Optional[bytes]:
-        """
-        File content at a commit, or None when the path does not exist there.
-
-        None is an expected answer, not an error: an added file has no before-side
-        and a removed file has no after-side.
-        """
-        proc = self._batch_reader()
-        if proc.poll() is not None:  # died, fall back and let it restart later
-            self._discard_batch()
-            return self._git(["show", f"{sha}:{path}"], binary=True)
-
-        try:
-            proc.stdin.write(f"{sha}:{path}\n".encode("utf-8", "surrogateescape"))
-            proc.stdin.flush()
-
-            header = proc.stdout.readline()
-            if not header:
-                self._discard_batch()
-                return self._git(["show", f"{sha}:{path}"], binary=True)
-
-            parts = header.split()
-            # "<input> missing" for anything git cannot resolve, which is the
-            # normal answer for an added or removed file.
-            if len(parts) < 3 or parts[-1] in (b"missing", b"ambiguous"):
-                return None
-
-            size = int(parts[2])
-            # readline is not enough: the payload is binary and may contain
-            # newlines, so read exactly the advertised length.
-            chunks = []
-            remaining = size
-            while remaining > 0:
-                chunk = proc.stdout.read(remaining)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-                remaining -= len(chunk)
-            proc.stdout.read(1)  # the trailing newline git appends
-            return b"".join(chunks)
-        except (BrokenPipeError, ValueError, OSError) as exc:
-            logger.debug("cat-file batch failed for %s:%s (%s)", sha[:10], path, exc)
-            self._discard_batch()
-            return self._git(["show", f"{sha}:{path}"], binary=True)
-
-    def _discard_batch(self) -> None:
-        """
-        Kill and reap a batch process that is being replaced.
-
-        Only dropping the reference left the old process running until the
-        interpreter exited, once per failure.
-        """
-        proc, self._batch = self._batch, None
-        if proc is None:
-            return
-        try:
-            proc.kill()
-            proc.wait(timeout=5)
-        except Exception:  # already gone, or not ours to wait on
-            pass
-        _close_pipes(proc)
-
-    def close(self) -> None:
-        """
-        Shut the batch process down. Safe to call more than once.
-
-        Closing stdin lets git exit on its own; it is killed only if it does
-        not. Both pipes are then closed, since waiting on the process does not
-        close them.
-        """
-        proc, self._batch = self._batch, None
-        if proc is None:
-            return
-        try:
-            proc.stdin.close()
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
-            try:
-                proc.wait(timeout=5)
-            except Exception:
-                pass
-        _close_pipes(proc)
-
-    def __enter__(self) -> "GitSourceProvider":
-        return self
-
-    def __exit__(self, *exc) -> None:
-        self.close()
-
-    def __del__(self) -> None:
-        try:
-            self.close()
-        except Exception:
-            pass
-
-    def line_count(self, sha: str, path: str) -> int:
-        """
-        Lines in the file before the change. This is Kamei's `LT`.
-
-        Computed here because the blob is already being fetched, so it costs
-        nothing extra. See docs/impl/Feature/FEATURE_EXPANSION_AND_EXPERIMENT.md section 2.
-        """
-        content = self.file_at(sha, path)
-        if content is None:
-            return 0
-        return content.count(b"\n") + (0 if content.endswith(b"\n") else 1)
-
     def versions_for_file(
         self,
         base_sha: str,
@@ -505,3 +521,151 @@ def versions_for_pr(
             continue
         out[path] = versions
     return out
+
+
+# ---------------------------------------------------------------------------
+# The real change of a pull request
+#
+# Moved here from study/real_pr.py (class Clone), unchanged, so the main pipeline and the
+# empirical study use one definition. The base comes from the PR's own commits rather than from
+# merge-base with the default branch: the commits the PR builds on that are not part of it. A
+# branch that merged its base branch in builds on several, and the latest one is the base, which
+# is also what GitHub compares against. This needs no base-branch name, so it also works for PRs
+# opened against a release branch. Checked on Kafka: it reproduces the stored PR-level numbers for
+# 4,393 of 4,395 PRs (study/data/reproduce_check.md).
+# ---------------------------------------------------------------------------
+
+PR_REF = PR_REF_NAMESPACE
+
+# git's status letters in GitHub's words
+STATUS = {"A": "added", "D": "removed", "M": "modified", "R": "renamed", "C": "copied", "T": "modified"}
+
+# The collector stored at most 100 commits per PR, so longer PRs have a cut-off commit list (and a stored
+# commit count of 100).
+RECORDED_COMMITS_CAP = 100
+
+
+class Unresolved(SourceUnavailable):
+    """The PR's real change cannot be read from the clone."""
+
+
+@dataclass(frozen=True)
+class ChangedFile:
+    path: str
+    status: str                 # added, modified, removed, renamed, copied
+    additions: int
+    deletions: int
+    old_path: Optional[str] = None
+
+    @property
+    def churn(self) -> int:
+        return self.additions + self.deletions
+
+
+@dataclass(frozen=True)
+class RealChange:
+    """A PR's real change: its base and head, and what changed between them."""
+
+    pr_number: int
+    base: str
+    head: str
+    files: Tuple[ChangedFile, ...]
+    merges: frozenset = frozenset()                 # merge commits in the PR branch
+    renames: Tuple[Tuple[str, str], ...] = ()       # (old, new) renames by the PR's own commits
+
+
+class PRClone(_BlobReader):
+    """Read-only access to a local clone with the PR heads under refs/prrisk/pr/<n>."""
+
+    def __init__(self, path):
+        self.path = str(path)
+        if not os.path.isdir(os.path.join(self.path, ".git")):
+            raise Unresolved(f"No git clone at {self.path}. See tools/fetch_pr_refs.py.")
+        super().__init__(self.path)
+
+    def git(self, *args: str, timeout: int = 300) -> Optional[str]:
+        proc = subprocess.run(["git", "-C", self.path, *args], capture_output=True, timeout=timeout)
+        return proc.stdout.decode("utf-8", "replace") if proc.returncode == 0 else None
+
+    def anchors(self, pr_number: int, commit_shas: Sequence[str]) -> Tuple[str, str]:
+        """(base, head) of the PR's real change, or Unresolved with the reason."""
+        head = (self.git("rev-parse", "--verify", "--quiet", f"{PR_REF}/{pr_number}^{{commit}}") or "").strip()
+        if not head:
+            raise Unresolved("no head ref in the clone")
+        own = [s for s in dict.fromkeys(commit_shas) if s]
+        if not own:
+            raise Unresolved("no commits recorded")
+        parents = set()
+        for i in range(0, len(own), 400):                 # Windows limits the command-line length
+            out = self.git("rev-list", "--parents", "--no-walk", *own[i:i + 400])
+            if out is None:
+                raise Unresolved("recorded commits are not in the clone")
+            parents.update(p for line in out.splitlines() for p in line.split()[1:])
+        outside = sorted(parents - set(own))
+        if not outside:
+            raise Unresolved("no commit outside the PR")
+        tips = outside if len(outside) == 1 else (self.git("merge-base", "--independent", *outside) or "").split()
+        if len(tips) != 1:
+            raise Unresolved(f"{len(tips)} unrelated base commits")
+        base = tips[0]
+        count = int((self.git("rev-list", "--count", f"{base}..{head}") or "-1").strip())
+        if count != len(own):
+            if len(own) == RECORDED_COMMITS_CAP and count > len(own):
+                raise Unresolved("the recorded commit list stops at 100")
+            raise Unresolved(f"head has {count} commits on top of the base, the record {len(own)}")
+        return base, head
+
+    def real_change(self, base: str, head: str) -> List[ChangedFile]:
+        """The PR's changed files in git's order (GitHub lists them the same way). Binary files count 0 lines."""
+        status = self._fields(self.git("diff", "--name-status", "-M", "-z", base, head))
+        counts = self._fields(self.git("diff", "--numstat", "-M", "-z", base, head))
+        files, i, j = [], 0, 0
+        while i < len(status):
+            letter = status[i][0]
+            if letter in "RC":
+                old, path, i = status[i + 1], status[i + 2], i + 3
+            else:
+                old, path, i = None, status[i + 1], i + 2
+            add, dele, rest = counts[j].split("\t", 2)
+            if rest == "":                                  # renames list the old and new path next
+                j += 3
+            else:
+                j += 1
+            files.append(ChangedFile(path=path, status=STATUS.get(letter, "modified"),
+                                     additions=0 if add == "-" else int(add),
+                                     deletions=0 if dele == "-" else int(dele), old_path=old))
+        return files
+
+    def merge_commits(self, base: str, head: str) -> frozenset:
+        """Merge commits in the PR branch, such as merges of the base branch into it."""
+        return frozenset((self.git("rev-list", "--merges", f"{base}..{head}") or "").split())
+
+    def renames(self, base: str, head: str) -> Tuple[Tuple[str, str], ...]:
+        """(old path, new path) of every rename made by the PR's own commits (merge commits left out)."""
+        fields = self._fields(self.git("log", "--no-merges", "-M", "--diff-filter=R", "--name-status", "-z",
+                                       "--format=", f"{base}..{head}"))
+        pairs, i = [], 0
+        while i < len(fields):
+            if re.fullmatch(r"R\d*", fields[i].strip()) and i + 2 < len(fields):
+                pairs.append((fields[i + 1], fields[i + 2]))
+                i += 3
+            else:
+                i += 1
+        return tuple(dict.fromkeys(pairs))
+
+    def changes_files(self, sha: str) -> bool:
+        """Does the commit change any file against its first parent?"""
+        return bool((self.git("diff", "--name-only", f"{sha}^", sha) or "").strip())
+
+    def resolve(self, pr_number: int, commit_shas: Sequence[str]) -> RealChange:
+        """The PR's real change in one call, or Unresolved with the reason."""
+        base, head = self.anchors(pr_number, commit_shas)
+        return RealChange(pr_number=int(pr_number), base=base, head=head,
+                          files=tuple(self.real_change(base, head)),
+                          merges=self.merge_commits(base, head), renames=self.renames(base, head))
+
+    @staticmethod
+    def _fields(out: Optional[str]) -> List[str]:
+        if out is None:
+            raise Unresolved("git diff failed")
+        return [f for f in out.split("\0") if f != ""]

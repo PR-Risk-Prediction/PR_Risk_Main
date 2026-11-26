@@ -1,0 +1,5 @@
+[
+ "<python> <repo>/HeterogeneousGraphBuilding/graph_training/train_gnn.py --graph_dir <repo>/study/graphs/kafka_B --split_strategy pr_csv --pr_split_dir <repo>/study/splits --normalize train --early_stopping --seed 42 --checkpoint_dir <out>/gnn/B/full/seed42 --dataset_cache_file <out>/cache/kafka_B.pkl --num_workers 0",
+ "<python> <repo>/HeterogeneousGraphBuilding/graph_training/train_gnn.py --graph_dir <repo>/study/graphs/kafka_B --split_strategy pr_csv --pr_split_dir <repo>/study/splits --normalize train --early_stopping --seed 42 --checkpoint_dir <out>/gnn/B/no_embeddings/seed42 --dataset_cache_file <out>/cache/kafka_B.pkl --num_workers 0 --drop_groups embeddings",
+ "<python> <repo>/HeterogeneousGraphBuilding/graph_training/train_gnn.py --graph_dir <repo>/study/graphs/kafka_B --split_strategy pr_csv --pr_split_dir <repo>/study/splits --normalize train --early_stopping --seed 42 --checkpoint_dir <out>/gnn/B/no_siblings/seed42 --dataset_cache_file <out>/cache/kafka_B.pkl --num_workers 0 --drop_groups siblings"
+]

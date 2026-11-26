@@ -187,12 +187,59 @@ python study/evaluate.py
 python study/s5_context_swap.py --config B
 ```
 
+### 7. Stage 2, S9: graphs with method and AST nodes
+
+Version 6 graphs add `method` and `ast` nodes from each PR's real change. The plan, the decisions and the
+checks are in [S9_BUILD_PLAN.md](../docs/studies/S9_BUILD_PLAN.md). Nothing below writes to `prism_*`.
+
+Once, on the laptop:
+
+```
+python -m pip install lizard==1.21.0
+```
+
+The build reads MongoDB and the clone in `repos/kafka_repo`, which needs the PR heads under
+`refs/prrisk/pr/<n>` (`tools/fetch_pr_refs.py`). It can be stopped and started again, and it refuses
+packages that differ from `requirements-graph.txt`. From `HeterogeneousGraphBuilding/graph_building`:
+
+```
+python build_all_graphs.py --db-name prism_kafka_test --repo-owner apache --repo-name kafka --output-dir ../../study/graphs/kafka_S9 --no-save-to-mongo --work-db-name prrisk_study --pr-list ../../study/data/kafka_prs.csv --code-nodes --repo-path ../../repos/kafka_repo
+python build_all_graphs.py --db-name prism_kafka_test --repo-owner apache --repo-name kafka --output-dir ../../study/graphs/kafka_S9 --summarise
+```
+
+Then, from the repository root:
+
+```
+python study/s9_checks.py rebuild --n 50     # a fixed sample built again in a fresh process
+python study/s9_checks.py inherited          # PRs with one stored commit equal Stage 1
+python study/s9_checks.py unseen             # no changed Java file is left out
+python study/s9_checks.py methods            # no changed method is left out, about 4 minutes
+python study/s9_checks.py legacy --n 50      # Stage 1 graphs built again
+python study/s9_checks.py summary            # study/data/S9_build_check.md
+```
+
+Training (on the server, after updating the code there and a look at `nvidia-smi`):
+
+```
+python study/run_gnn.py --config S9 --settings D --seeds 42 --epochs 2 --out study/outputs/gnn_smoke   # timing
+python study/run_gnn.py --config S9 --settings D,D_mean --seeds 42-44    # the D6 check
+python study/s9_checks.py d6
+python study/run_gnn.py --config S9 --settings D                          # the extended model, 5 seeds
+```
+
+One PR can be scored with a trained run, on the laptop, where MongoDB and the clone are:
+
+```
+python HeterogeneousGraphBuilding/graph_training/score_pr.py --pr 4455 --db-name prism_kafka_test --repo-owner apache --repo-name kafka --repo-path repos/kafka_repo --run-dir study/outputs/gnn/S9/D/seed42
+```
+
 ### Timing
 
 | Step | Where | Time |
 |---|---|---|
 | Model A build | laptop | measured 0.14 s per PR on 60 PRs: about 10 minutes |
 | Model B build | laptop | measured 3.0 s per PR on 60 PRs: about 3.7 hours |
+| S9 build | laptop, one process | measured 68, 73 and 58 minutes for 4,399 PRs. The third build measured lizard per method, and its largest PR took 18 s |
 | S2 | laptop | measured 13 s on 60 PRs; a few minutes for all |
 | One GNN run | laptop GPU | not yet measured on the full data; estimated 2 to 5 minutes, so 1 to 2 hours for model A's 25 runs |
 | S4 | laptop | measured 18 minutes for all 4,399 PRs (20 November 2026) |
@@ -213,10 +260,11 @@ pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu126
 pip install torch-geometric==2.7.0 numpy pandas scipy scikit-learn xgboost pymongo tqdm matplotlib
 ```
 
-Copy the code, data and graphs from the laptop (Git Bash, from the repository root):
+Copy the code, data and graphs from the laptop (Git Bash, from the repository root). `graph_schema.py` is
+needed by the training code, and `study/graphs/kafka_S9` goes the same way as `kafka_A`:
 
 ```
-tar czf - --exclude=__pycache__ study/*.py study/README.md study/splits study/data HeterogeneousGraphBuilding/graph_training | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xzf -"
+tar czf - --exclude=__pycache__ study/*.py study/README.md study/splits study/data HeterogeneousGraphBuilding/graph_schema.py HeterogeneousGraphBuilding/graph_training | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xzf -"
 tar cf - study/graphs/kafka_A | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xf -"
 ```
 
@@ -261,4 +309,5 @@ server.
   between whole numbers (21.8 description words), and S6's rules do not check that a count is whole. The
   raters caught it. The workbook gives the realisable shares without such counterfactuals: they fall by at
   most 3 points. S6 is not rerun, because S8 rated this run.
-- **Not run yet**: settling S8's differences; the Camel tabular run; everything in Stage 2.
+- **Not run yet**: the Camel tabular run, and every run of Stage 2. The full version 6 build ran on
+  26 November 2026 (`data/S9_build_check.md`).

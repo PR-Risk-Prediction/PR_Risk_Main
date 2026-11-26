@@ -310,6 +310,7 @@ def build_heterogeneous_graph_bottom_up(
     pr_features_doc: Optional[Dict[str, Any]] = None,
     pr_raw_doc: Optional[Dict[str, Any]] = None,
     author_extractor: Optional[AuthorFeatureExtractor] = None,
+    file_name_aliases: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Build heterogeneous graph with BOTTOM-UP information flow
@@ -348,6 +349,10 @@ def build_heterogeneous_graph_bottom_up(
             edited copies to build the graph of a smaller real PR. Both or neither.
         author_extractor: An AuthorFeatureExtractor to reuse, so that its cache of earlier authors'
             history is shared across many builds of the same PR.
+        file_name_aliases: For the target PR only, older names of its files mapped to the file's
+            name in pr_raw_doc['files'], so that a commit row under a file's old name links to it.
+            Each commit then links to each file at most once. Graphs built from a PR's real change
+            pass this (graph_building/real_change.py); None keeps the inherited behaviour exactly.
 
     Returns:
         Dictionary containing the heterogeneous graph with bottom-up edges
@@ -921,14 +926,19 @@ def build_heterogeneous_graph_bottom_up(
             f.get('filename', f.get('path', '')): i
             for i, f in enumerate(curr_files)
         }
+        aliases = file_name_aliases if (file_name_aliases is not None and pr_idx == 0) else None
         commit_to_files_mapping: List[List[int]] = []
         for commit in curr_commits:
             commit_files = commit.get('files', []) or []
             file_indices: List[int] = []
             for cf in commit_files:
                 file_path = cf.get('filename', cf.get('path', ''))
+                if aliases is not None and file_path not in file_path_to_idx:
+                    file_path = aliases.get(file_path, file_path)
                 if file_path in file_path_to_idx:
-                    file_indices.append(file_path_to_idx[file_path])
+                    index = file_path_to_idx[file_path]
+                    if aliases is None or index not in file_indices:
+                        file_indices.append(index)
             commit_to_files_mapping.append(file_indices)
 
         local_file_to_commit = file_to_commit_builder.build_edges(commit_to_files_mapping)
@@ -1071,7 +1081,10 @@ def build_heterogeneous_graph_bottom_up(
                 f"PR→Commit={pr_to_commit_edges.shape[1]}, "
                 f"Commit→Author={commit_to_author_edges.shape[1]}, "
                 f"PR→Author={pr_to_author_edges.shape[1]}")
-    
+
+    # A client opened here is closed here; a database passed in belongs to the caller.
+    if own_client:
+        client.close()
     return graph
 
 

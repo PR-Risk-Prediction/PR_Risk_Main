@@ -5,9 +5,9 @@
   <h1>Process or Code?<br>An Empirical Study Design</h1>
   <p class="subtitle">What our pull request risk model relies on, and whether its explanations can reach the code that was actually broken</p>
   <div class="meta">
-    <div><b>Type</b> Study design for review<span class="gap"></span><b>Date</b> 19 October 2026<span class="gap"></span><span class="pill amber">S0 and S3 run</span></div>
+    <div><b>Type</b> Study design<span class="gap"></span><b>Issued</b> 19 October 2026<span class="gap"></span><b>Amended</b> 24 November 2026<span class="gap"></span><span class="pill green">Stage 1 complete</span></div>
     <div><b>Prepared by</b> Thejitha Abeyrathna and Theekshana Wijerathne</div>
-    <div><b>Based on</b> PRismBench database (queried 19 October 2026), PR_Risk_Main docs and code, discussion paper of 13 October 2026</div>
+    <div><b>Based on</b> PRismBench (queried 19 October 2026), PR_Risk_Main docs and code, Stage 1 results, published work</div>
   </div>
 
   <div class="glance">
@@ -15,26 +15,28 @@
     <div class="cols">
       <div>
         <h4>Why this study</h4>
-        <p>Our methodology rests on design arguments. The supervisors asked for <b>evidence</b> that justifies it or shows where it is wrong, and for explanations that show <b>the actual damage</b>, not that the author is new.</p>
+        <p>The supervisors asked for <b>evidence</b> that justifies our methodology or shows where it is wrong, and for explanations that show <b>the actual damage</b>, not that the author is new.</p>
         <h4>The question underneath</h4>
         <p>Does the model, and its explanation, rely on <b>who wrote</b> a change or on <b>what the change does</b>? And can the explanation point at the code that was actually broken?</p>
-        <h4>Two stages</h4>
+        <h4>Three stages</h4>
         <ol>
-          <li><b>Stage 1, starting now:</b> the model we inherited. RQ1 to RQ3.</li>
-          <li><b>Stage 2:</b> our extended model, which also sees the changed code. RQ4 and RQ5.</li>
+          <li><b>Stage 1, done:</b> the inherited model. RQ1 to RQ3.</li>
+          <li><b>Stage 2, next:</b> our extended model, which also sees the changed code. RQ4 and RQ5.</li>
+          <li><b>Stage 3:</b> how the explanation engine proposes edits. RQ6.</li>
         </ol>
       </div>
       <div>
-        <h4>Five research questions</h4>
+        <h4>Six research questions</h4>
         <ol>
-          <li><b>Reliance.</b> What does the current model rely on?</li>
+          <li><b>Reliance.</b> What does the current model use?</li>
           <li><b>Counterfactuals.</b> Are its counterfactuals realistic and actionable?</li>
           <li><b>Reaching the damage.</b> Do its explanations point at the damaged files?</li>
           <li><b>Code evidence.</b> Does seeing the code add anything beyond size and history?</li>
-          <li><b>Reaching the code.</b> Do the new explanations find the damaged lines, for new and experienced authors alike?</li>
+          <li><b>Reaching the code.</b> Do the new explanations find the damaged lines?</li>
+          <li><b>Candidate generators.</b> Which ways of proposing edits come closest to the real fix?</li>
         </ol>
         <h4>What keeps it fair</h4>
-        <p>How each result will be read is fixed before anything runs. A time-ordered split, size held under control, a stricter label as a check, and blind ratings by two people.</p>
+        <p>Each reading is fixed before its result is known, and later changes are dated (Section 1.5). Size is controlled, and ratings are blind.</p>
       </div>
     </div>
   </div>
@@ -52,9 +54,10 @@
       <li><a href="#s8"><span class="n">8</span>RQ3 &middot; Reaching the damage</a></li>
       <li><a href="#s9"><span class="n">9</span>RQ4 &middot; Code evidence</a></li>
       <li><a href="#s10"><span class="n">10</span>RQ5 &middot; Reaching the code</a></li>
-      <li><a href="#s11"><span class="n">11</span>Threats to validity</a></li>
-      <li><a href="#s12"><span class="n">12</span>How results change the methodology</a></li>
-      <li><a href="#s13"><span class="n">13</span>Order of work</a></li>
+      <li><a href="#s11"><span class="n">11</span>RQ6 &middot; Candidate generators</a></li>
+      <li><a href="#s12"><span class="n">12</span>Threats to validity</a></li>
+      <li><a href="#s13"><span class="n">13</span>How results change the methodology</a></li>
+      <li><a href="#s14"><span class="n">14</span>Order of work</a></li>
       <li><a href="#refs"><span class="n"></span>References and project sources</a></li>
     </ol>
   </div>
@@ -101,20 +104,37 @@
   </table>
 
   <div class="keep"><h3><span class="n">1.4</span>Two questions inside the concern</h3>
-  <p>The supervisors' concern holds two separate questions. The <b>input question</b> asks whether author and history signals should be model inputs at all. The <b>explanation question</b> asks what the reviewer sees when a PR is flagged. Figure 1 shows which research question answers which.</p>
+  <p>New authors are the example the feedback used, not the limit of the concern. It covers every <b>process input</b>: anything that describes who wrote a change, how it was put together or how it is described, rather than what the change does. The concern holds two separate questions. The <b>input question</b> asks whether process signals should be model inputs at all. The <b>explanation question</b> asks what the reviewer sees when a PR is flagged. Figure 1 shows which research question answers which.</p>
   <figure>
     <div class="frame"><!--FIG:concern--></div>
     <figcaption><b>Figure 1.</b> The concern splits into an input question and an explanation question. Each is answered on the current model first (Stage 1) and then on our extended model (Stage 2).</figcaption>
   </figure></div>
   <div class="keep"><p>One distinction runs through the whole study.</p>
   <div class="cards">
-    <div class="card"><span class="pill amber">Risk factor</span><h4>Raises the odds of a problem</h4><div class="example">Example: a first contribution to the project.</div><p>A reviewer cannot check it or act on it, and it describes a <b>person</b> rather than the change.</p></div>
+    <div class="card"><span class="pill amber">Risk factor</span><h4>Raises the odds of a problem</h4><div class="example">Examples: a first contribution, or an author whose earlier PRs were often buggy.</div><p>A reviewer cannot check it or act on it, and it describes a <b>person or a process</b> rather than the change.</p></div>
     <div class="card"><span class="pill green">Finding</span><h4>Shows what is wrong, and where</h4><div class="example">Example: a null check removed at line 86.</div><p>A reviewer can check it, and it describes the <b>change</b> itself.</p></div>
   </div></div>
   <div class="callout green">
     <div class="cl">A study that can say &ldquo;no&rdquo;</div>
-    <p>For every research question we write down, before running anything, which result would change the methodology (Section 12). This design is committed to the repository before any experiment runs, so the commit date shows that the rules came first.</p>
+    <p>For every research question we write down, before running anything, which result would change the methodology (Section 13). This design is committed to the repository before any experiment runs, so the commit date shows that the rules came first.</p>
   </div>
+
+  <div class="keep"><h3><span class="n">1.5</span>Two amendments</h3>
+  <p>The design was issued on 19 October 2026 and has been amended twice, each time before the results it affects. Every change is dated here, and the earlier text is kept in the repository history. An analysis added after a related result was seen is labelled <b>exploratory</b>, and the planned analyses are still run and reported as planned.</p></div>
+  <table class="t compact">
+    <thead><tr><th style="width:10%">Date</th><th>Change</th><th style="width:15%">Where</th><th style="width:14%">Status</th></tr></thead>
+    <tbody>
+      <tr><td class="k">23 Oct</td><td>The concern covers process inputs as a whole, not only new authors. Two settings remove all process inputs at once, or keep only them</td><td>RQ1 (b)</td><td><span class="pill amber">exploratory</span></td></tr>
+      <tr><td></td><td>A swap of every PR-level process input, next to the author-history swap</td><td>RQ1 (c)</td><td><span class="pill amber">exploratory</span></td></tr>
+      <tr><td></td><td>Error rates by six process profiles, each read against the size-only model</td><td>RQ1 (c)</td><td><span class="pill amber">exploratory</span></td></tr>
+      <tr><td></td><td>RQ5 split by process profile instead of by author experience alone</td><td>RQ5</td><td><span class="pill">replaces plan</span></td></tr>
+      <tr><td class="k">24 Nov</td><td>A third stage compares the ways of proposing counterfactual edits, up to a large language model given the code context and a factual explanation. It answers the team's concern of 16 November 2026 that small edits may not resemble real fixes</td><td>RQ6</td><td><span class="pill">planned</span></td></tr>
+      <tr><td></td><td>A review of published techniques adds fix templates, a rename control, and a setting in which the language model sees the rebuilt score</td><td>RQ6</td><td><span class="pill">planned</span></td></tr>
+      <tr><td></td><td>S9 is a build phase: method and AST nodes enter the graph builder and the loader, and the extended model is trained, before any Stage 2 experiment</td><td>Order of work</td><td><span class="pill">planned</span></td></tr>
+      <tr><td></td><td>Stage 2's graphs are built from each PR's real change, file nodes included</td><td>Section 3.3</td><td><span class="pill dark">decision</span></td></tr>
+      <tr><td></td><td>The review-comment node is left out of the study. It needs new data collection, can leak the label, and exists only after review starts</td><td>Order of work</td><td><span class="pill dark">decision</span></td></tr>
+    </tbody>
+  </table>
 </section>
 
 <!-- ================================================================ 2 -->
@@ -132,6 +152,8 @@
     <div class="it"><b>SZZ</b>A standard way to label changes. Start from a bug fix, find the lines it changed, and use <code>git blame</code> to find the earlier commit that last touched them. That commit, and the PR it belongs to, are labelled bug-introducing.</div>
     <div class="it"><b>Fix evidence, &ldquo;the damage&rdquo;</b>For a buggy PR, the files and lines that the later fix changed inside that PR. Our answer key for &ldquo;the actual damage&rdquo;.</div>
     <div class="it"><b>Tangled change</b>A commit that mixes unrelated changes, such as a fix and a clean-up. SZZ then also blames lines that had nothing to do with the bug.</div>
+    <div class="it"><b>Real change</b>The diff from a PR's own base to its head in the local clone: exactly the files and lines the PR changed. Stage 2's graphs are built from it.</div>
+    <div class="it"><b>Process profile</b>A group of PRs that share one process input, such as PRs by first-time authors, or PRs with a short description.</div>
   </div>
 
   </div>
@@ -146,8 +168,12 @@
     <div class="it"><b>Cosmetic</b>A change to wording only, such as a longer description. It can move the score without lowering the risk.</div>
     <div class="it"><b>Factual explanation</b>What the model relied on, such as a GNNExplainer mask that highlights the most important nodes.</div>
     <div class="it"><b>Occlusion</b>Remove one part of the input, score again, and see how much the prediction drops. A big drop means that part mattered.</div>
-    <div class="it"><b>Context swap</b>Replace only the author's history with another real author's, keep the change the same, and score again.</div>
+    <div class="it"><b>Context swap</b>Replace only the author's history, or every process input, with another real PR's, keep the change the same, and score again.</div>
     <div class="it"><b>Localisation</b>Whether an explanation points at the place that was actually broken.</div>
+    <div class="it"><b>Candidate generator</b>A way of proposing edits for the counterfactual search to try, such as undoing part of the change or asking a code model to fill a gap.</div>
+    <div class="it"><b>Fill in the middle</b>A code model trained to write a missing piece of code from the code before and after it.</div>
+    <div class="it"><b>Fix template</b>A recurring shape of bug fix collected by program repair research, such as adding a null check before a call.</div>
+    <div class="it"><b>Large language model (LLM)</b>A large model that follows written instructions. In Stage 3 it is given the code and a factual explanation, and asked for edits.</div>
   </div>
 
   <div class="label gloss-head" style="color:#2a6e4a">Experiments and statistics</div>
@@ -229,6 +255,7 @@
         <dt>Readout</dt><dd>Per-type readout: each node type is pooled separately, so code nodes can reach the prediction.</dd>
         <dt>Heads</dt><dd>A concern head trained on SZZ labels for every PR, and a risk-type head for Bug, Security, Performance and Maintainability.</dd>
         <dt>In this study</dt><dd>The concern head only. Risk-type labels do not exist at scale yet.</dd>
+        <dt>Built from</dt><dd>Each PR's real change, file nodes included (below).</dd>
       </dl>
     </div>
   </div></div>
@@ -249,6 +276,10 @@
     <li><b>A size-only model:</b> churn, files and commits. This is the floor any model has to beat.</li>
     <li><b>Smallest first:</b> no model at all, just review the smallest PRs first. For effort-aware measures this simple rule is known to beat many trained models [16], so a model must beat it there.</li>
   </ul>
+  <div class="callout">
+    <div class="cl">Stage 2 is built from each PR's real change</div>
+    <p>The real change is the diff from a PR's own base to its head in the local Kafka clone. Step S4 checked that it reproduces the stored PR numbers for 4,393 of 4,395 PRs. Stage 1 used the stored file lists instead, which hold files that merge commits brought in from trunk: <b>1,085 of 4,395 PRs</b> hold such files, and they make up <b>82.3% of all file nodes</b>. PR 4455, for example, changed 2 files, but its branch merged trunk twice, so its stored list has 125. Stage 2's method, AST and file nodes all come from the real change (decided on 24 November 2026), and RQ4 measures what this changes (Section 9).</p>
+  </div>
 
   <h3><span class="n">3.4</span>Methods borrowed from published work</h3>
   <p>The study does not invent its evaluation methods. Each part follows established practice.</p>
@@ -263,11 +294,14 @@
       <tr><td>Checking explanations against the lines a fix changed</td><td>Pornprasit and Tantithamthavorn 2021 [4]; Ni et al. 2022 [5]</td><td>RQ3, RQ5</td></tr>
       <tr><td>Counterfactual success, edit size, graph edits</td><td>Lucic et al. 2022 [6]; Chu et al. 2024 [7]</td><td>RQ2</td></tr>
       <tr><td>Separating features a person can change from ones they cannot</td><td>Ustun et al. 2019 [9]; Karimi et al. 2021 [10]</td><td>RQ2 edit spaces</td></tr>
-      <tr><td>Natural, small edits to code</td><td>Cito et al. 2022 [11]</td><td>RQ5</td></tr>
+      <tr><td>Natural, small edits to code</td><td>Cito et al. 2022 [11]</td><td>RQ5, RQ6</td></tr>
+      <tr><td>How large real bug fixes are</td><td>Sobreira et al. 2018 [19]; Zhong and Su 2015 [20]</td><td>RQ6</td></tr>
+      <tr><td>Ways to propose edits: fix templates, masked and infilling code models, repair with language models</td><td>Liu et al. 2019 [24]; Xia et al. 2022 to 2024 [25, 28, 30]</td><td>RQ6</td></tr>
+      <tr><td>Natural renames as a robustness check</td><td>Yang et al. 2022 [26]</td><td>RQ6</td></tr>
       <tr><td>Factual graph explanations</td><td>Ying et al. 2019 [12]</td><td>RQ3, RQ5 baselines</td></tr>
       <tr><td>Statistics for comparing randomised methods</td><td>Arcuri and Briand 2011 [13]</td><td>all RQs</td></tr>
       <tr><td>Problems with SZZ labels</td><td>Herbold et al. 2022 [8]</td><td>labels, threats</td></tr>
-      <tr><td>Threats to validity</td><td>Wohlin et al. 2012 [14]</td><td>Section 11</td></tr>
+      <tr><td>Threats to validity</td><td>Wohlin et al. 2012 [14]</td><td>Section 12</td></tr>
     </tbody>
   </table>
 </section>
@@ -275,20 +309,21 @@
 <!-- ================================================================ 4 -->
 <section class="sec flow">
   <div class="keep"><h2 id="s4"><span class="n">4</span>The research questions</h2>
-  <p class="lead">Five questions, each with the result we expect and the decision it tests. Writing the expectation down first is what makes a surprise visible.</p>
+  <p class="lead">Six questions, each with the result we expect and the decision it tests. Writing the expectation down first is what makes a surprise visible.</p>
+  <p>Figure 3 shows how the questions fit together, and the table below states each question, the result we expect, how we measure it and the decision it tests.</p></div>
   <figure>
     <div class="frame"><!--FIG:glance--></div>
-    <figcaption><b>Figure 3.</b> The study at a glance. Both stages use the same data and the same frozen split. Every research question feeds one decision table (Section 12), which says which parts of the methodology the evidence supports.</figcaption>
-  </figure></div>
-  <p>The table states each question, the result we expect, how we measure it and the decision it tests.</p>
+    <figcaption><b>Figure 3.</b> The study at a glance. All three stages use the same data and the same frozen split. Every research question feeds one decision table (Section 13), which says which parts of the methodology the evidence supports.</figcaption>
+  </figure>
   <table class="t">
     <thead><tr><th style="width:7%">RQ</th><th style="width:27%">Question</th><th style="width:31%">What we expect</th><th style="width:24%">Main measure</th><th>Tests</th></tr></thead>
     <tbody>
-      <tr><td class="k">RQ1</td><td>What does the current model rely on?</td><td>Mostly size and author history. Swapping only the author flips a noticeable share of flags, mostly for first-time authors</td><td>drop in performance when a group of inputs is removed; flip rate under a context swap</td><td>M1, M2</td></tr>
+      <tr><td class="k">RQ1</td><td>What does the current model rely on?</td><td>Mostly size and author history. Swapping only the author flips a noticeable share of flags, mostly for first-time authors. <i>Amended:</i> false flags concentrate on particular process profiles</td><td>drop in performance when a group of inputs is removed; flip rate under a context swap; error rates by process profile</td><td>M1, M2</td></tr>
       <tr><td class="k">RQ2</td><td>What are the smallest changes that flip the current model, and could a developer make them?</td><td>Most touch author history, size or wording. Few are realistic changes to the code</td><td>success rate; what changed; realisable and actionable share; human rating</td><td>M3</td></tr>
       <tr><td class="k">RQ3</td><td>Do the current model's explanations point at the files the later fix changed?</td><td>Barely better than &ldquo;pick the largest file&rdquo;, with much of the weight on the author and commits</td><td>hit@1, hit@3 and MRR against damaged files</td><td>M1, M4</td></tr>
       <tr><td class="k">RQ4</td><td>Once the model sees the changed code, does that add anything beyond size and author history?</td><td>Yes: code beats a size-only model on PRs of the same size</td><td>four-arm comparison, overall and per size bin</td><td>M1, M2</td></tr>
-      <tr><td class="k">RQ5</td><td>Does the extended model react to real fixes, and do its counterfactuals point at the damaged lines, equally for new and experienced authors?</td><td>Real fixes lower the score more than random edits. Counterfactuals hit damaged lines more often than baselines, for both author groups</td><td>fix replay test; line-level hit rates; author split</td><td>M3, M4</td></tr>
+      <tr><td class="k">RQ5</td><td>Does the extended model react to real fixes, and do its counterfactuals point at the damaged lines, equally across process profiles?</td><td>Real fixes lower the score more than random edits. Counterfactuals hit damaged lines more often than baselines, in every process profile</td><td>fix replay test; line-level hit rates; process-profile split</td><td>M3, M4</td></tr>
+      <tr><td class="k">RQ6</td><td>Which ways of proposing edits give counterfactuals that a developer could make and that look like the real fix?</td><td>Undoing and mutating succeed most often but mostly localise. A large language model given the code context comes closer to real fixes, clears fewer flags and costs most</td><td>success, edit size, closeness to the real fix, blind rating, cost</td><td>M3, M4</td></tr>
     </tbody>
   </table>
   <p><b>Why the current model comes first.</b> It gives a baseline for every Stage 2 claim. If the extended model's explanations reach the damage more often, Stage 1 shows <i>how much</i> more often. Stage 1 also needs no new modelling work, so it gives evidence soonest.</p>
@@ -299,12 +334,12 @@
   <div class="keep"><h2 id="s5"><span class="n">5</span>Shared setup</h2>
   <p class="lead">These rules apply to every research question, so that results can be compared with each other.</p>
 
-  <div class="keep"><h3><span class="n">5.1</span>A time-ordered split</h3>
-  <p>PRs are ordered by creation date. The oldest 70% train the model, the next 10% are for validation, and the newest 20% are the test set. The lists of PR numbers are frozen in files, and every experiment reads the same lists. A random split would let the model learn from the future, which usually makes results look better than they will be in practice [3].</p>
+  <h3><span class="n">5.1</span>A time-ordered split</h3>
+  <p>PRs are ordered by creation date. The oldest 70% train the model, the next 10% are for validation, and the newest 20% are the test set. The lists of PR numbers are frozen in files, and every experiment reads the same lists. A random split would let the model learn from the future, which usually makes results look better than they will be in practice [3].</p></div>
   <figure>
     <div class="frame"><!--FIG:split--></div>
     <figcaption><b>Figure 4.</b> The frozen split of the 4,399 Kafka PRs with file data, and the buggy share by year. Light bars are years with few PRs. PRs created after February 2023 have no file data and are left out on purpose (Section 3.1).</figcaption>
-  </figure></div></div>
+  </figure>
   <p>The buggy share falls over time. Part of this is real change in the project, and part is that older PRs have had longer for their bugs to be found (Section 5.5 deals with that). Either way, a decision threshold fitted on the training years would suit a buggier world than the test years. Two checks follow:</p>
   <ul class="plain">
     <li>Every <b>decision threshold</b> is chosen on the validation set, which sits next to the test period.</li>
@@ -368,8 +403,8 @@
   <div class="rq">
     <div class="rq-head"><span class="pill dark">RQ1</span><span class="pill blue">Stage 1</span><span class="rq-q">What does the current model rely on: the author's history, the size of the change, or the change itself?</span></div>
     <div class="rq-grid">
-      <div><div class="cl">We expect</div><p>Size and author history carry most of the signal. Swapping only the author flips a noticeable share of flags, mostly for first-time authors.</p></div>
-      <div><div class="cl">Main measures</div><p>Drop in performance when a group of inputs is removed. Flip rate under a context swap.</p></div>
+      <div><div class="cl">We expect</div><p>Size and author history carry most of the signal. Swapping only the author flips a noticeable share of flags, mostly for first-time authors. <i>Amended:</i> false flags concentrate on particular process profiles.</p></div>
+      <div><div class="cl">Main measures</div><p>Drop in performance when a group of inputs is removed. Flip rate under a context swap. Error rates by process profile.</p></div>
       <div><div class="cl">Tests</div><p><b>M1</b> code must be visible. <b>M2</b> process is context, not explanation.</p></div>
     </div>
   </div></div>
@@ -385,13 +420,13 @@
   <h3><span class="n">6.2</span>Four measurements</h3>
   <div class="fcards">
     <div class="fc"><span class="i">a</span><p><b>Leave one group out.</b> Retrain without one group, for each group in turn, and measure how much ROC-AUC and Recall@20%Effort drop. A big drop means the model depends on that group. We retrain instead of shuffling one feature because the same information sits in several places: size, for example, is on the PR, commit and file nodes, and a model can fall back on another copy.</p></div>
-    <div class="fc"><span class="i">b</span><p><b>One group only.</b> Train on size only, author history only, text only, and all 41 numbers. This gives the floors: how far each kind of signal gets on its own. The tabular models run every group both ways. The GNN runs five settings on model A (all, without author history, without size, size only, author history only), each with five seeds: 25 runs. Model B adds three settings (all, without the embeddings, without the sibling PR): 15 runs, showing what the previous team's two additions contribute.</p></div>
-    <div class="fc"><span class="i">c</span><p><b>Context swap.</b> For each test PR the trained model flags, replace only the seven author-history numbers with those of a real author, and score again. Five donors are drawn from the training PRs closest in churn, so the swap does not also change size. We record the <b>flip rate</b> and the mean score change, split by first-time and experienced authors. The reverse run gives unflagged PRs a first-time author's history and counts how many become flagged: the <b>newcomer effect</b>. We also report flag rate, precision and recall for the two author groups.</p></div>
+    <div class="fc"><span class="i">b</span><p><b>One group only.</b> Train on size only, author history only, text only, and all 41 numbers. This gives the floors: how far each kind of signal gets on its own. The tabular models run every group both ways. The GNN runs five settings on model A (all, without author history, without size, size only, author history only), each with five seeds: 25 runs. Model B adds three settings (all, without the embeddings, without the sibling PR): 15 runs, showing what the previous team's two additions contribute. <i>Amended, exploratory:</i> two more settings take process as a whole, without any process input and with process inputs only, on model A and the tabular models: 10 more GNN runs. Removing one group at a time can miss inputs that stand in for each other.</p></div>
+    <div class="fc"><span class="i">c</span><p><b>Context swap.</b> For each test PR the trained model flags, replace only the seven author-history numbers with those of a real author, and score again. Five donors are drawn from the training PRs closest in churn, so the swap does not also change size. We record the <b>flip rate</b> and the mean score change, split by first-time and experienced authors. The reverse run gives unflagged PRs a first-time author's history and counts how many become flagged: the <b>newcomer effect</b>. We also report flag rate, precision and recall for the two author groups. <i>Amended, exploratory:</i> a swap of every PR-level process input at once, beside the author-only swap, and error rates by six process profiles (first-time author, prior bug rate, core contributor, commit count, description length, bug-fix flag), each read against the size-only model.</p></div>
     <div class="fc"><span class="i">d</span><p><b>Node-type occlusion.</b> Remove all author nodes, or all commit nodes, or all file nodes, at prediction time, and see how far the score moves. Descriptive only, because the model never saw such graphs in training.</p></div>
   </div>
   <figure>
     <div class="frame"><!--FIG:rq1--></div>
-    <figcaption><b>Figure 7.</b> RQ1's measurements. <span class="how"><b>How to read it:</b> the top panel retrains the model with groups removed or kept, which shows what it <i>can</i> learn from. The bottom panel keeps the trained model fixed and changes only the author, which shows what it <i>does</i> rely on.</span></figcaption>
+    <figcaption><b>Figure 7.</b> RQ1's measurements. <span class="how"><b>How to read it:</b> the top panel retrains the model with groups removed or kept, which shows what it <i>can</i> learn from. The bottom panel keeps the trained model fixed and changes only process inputs, which shows what it <i>does</i> rely on.</span></figcaption>
   </figure>
   <p class="note" style="margin-top:0">A limit: the graph's shape also carries size, because a PR that touches 30 files has 30 file nodes. So &ldquo;without size&rdquo; in the GNN removes the size numbers, not every trace of size. The tabular models have no shape, so they give the cleaner reading of this group.</p>
 
@@ -532,6 +567,7 @@
     <figcaption><b>Figure 10.</b> The four arms differ only in their inputs. Arm A and the size bins control for size, so a gain for C or D over A shows information beyond size. Two further comparisons each change one design choice inside arm D.</figcaption>
   </figure></div>
   <p><b>&ldquo;Code only&rdquo; is defined before the experiment,</b> because the boundary is not obvious. Commit nodes carry timing and the PR node carries size. Arm C keeps size, because code changes have a size, and keeps commit nodes only as connectors, without their timing numbers. It drops author history and PR text.</p>
+  <p><b>The readout comparison also links the two stages.</b> Stage 2's graphs are built from each PR's real change (Section 3.3), and with two layers no method or AST node reaches the PR node. So arm D read from the PR node alone is, in effect, the inherited model on the new graphs. Its gap to Stage 1's model A shows how much the files that merge commits brought in mattered in Stage 1.</p>
 
   <div class="keep"><h3><span class="n">9.2</span>Settings and measures</h3>
   <div class="cards">
@@ -556,10 +592,10 @@
 <section class="sec flow">
   <div class="keep"><h2 id="s10"><span class="n">10</span>RQ5 &middot; Reaching the code</h2>
   <div class="rq">
-    <div class="rq-head"><span class="pill dark">RQ5</span><span class="pill dark">Stage 2</span><span class="rq-q">Does the extended model react to real fixes, and do its counterfactuals point at the damaged lines, equally for new and experienced authors?</span></div>
+    <div class="rq-head"><span class="pill dark">RQ5</span><span class="pill dark">Stage 2</span><span class="rq-q">Does the extended model react to real fixes, and do its counterfactuals point at the damaged lines, equally across process profiles?</span></div>
     <div class="rq-grid">
-      <div><div class="cl">We expect</div><p>Real fixes lower the score clearly more than random edits. Counterfactuals hit damaged lines more often than the baselines, for both author groups.</p></div>
-      <div><div class="cl">Main measures</div><p>The fix replay test, line-level hit rates with coverage, and the author split.</p></div>
+      <div><div class="cl">We expect</div><p>Real fixes lower the score clearly more than random edits. Counterfactuals hit damaged lines more often than the baselines, in every process profile.</p></div>
+      <div><div class="cl">Main measures</div><p>The fix replay test, line-level hit rates with coverage, and the split by process profile.</p></div>
       <div><div class="cl">Tests</div><p><b>M3</b> counterfactuals may suggest changes. <b>M4</b> they reach the damage.</p></div>
     </div>
   </div></div>
@@ -578,14 +614,14 @@
   </div>
   <figure>
     <div class="frame"><!--FIG:rq5--></div>
-    <figcaption><b>Figure 11.</b> Fix replay decides what explanations may say. Localisation checks whether they point at the damage, and its results are split by author experience.</figcaption>
+    <figcaption><b>Figure 11.</b> Fix replay decides what explanations may say. Localisation checks whether they point at the damage, and its results are split by process profile.</figcaption>
   </figure>
 
   <h3><span class="n">10.2</span>Localisation at method and line level</h3>
   <p>Our counterfactual engine, GNNExplainer on the new method and AST nodes, the largest changed method, and a random pick are all scored with hit@1, hit@3 and MRR against the damaged lines and their methods. We also report <b>coverage</b>, the share of PRs for which each method gives any answer at all, so a method that answers only for easy PRs cannot look better than one that always answers.</p>
 
-  <h3><span class="n">10.3</span>Does the author distort the code evidence?</h3>
-  <p>Fix replay and localisation are reported separately for <b>first-time</b> and <b>experienced</b> authors. If the model finds the damage equally well for both, author history is not getting in the way of the code evidence. We also measure the <b>context share</b> on replayed PRs: where the real fix clears the flag, swapping the author should change little.</p>
+  <h3><span class="n">10.3</span>Do process inputs distort the code evidence?</h3>
+  <p>Fix replay and localisation are reported separately for each <b>process profile</b> of RQ1: first-time author, the author's prior bug rate, core contributor, commit count, description length and the bug-fix flag. This replaces the planned split by author experience alone (Section 1.5). If the model finds the damage equally well across profiles, process inputs are not getting in the way of the code evidence. We also measure the <b>context share</b> on replayed PRs: where the real fix clears the flag, swapping the process inputs should change little.</p>
 
   <h3><span class="n">10.4</span>Cost</h3>
   <p>Model calls and seconds per PR are recorded, including PRs where the search fails. This shows whether the engine is practical inside a review workflow, and it replaces the placeholder budget of 300 calls and 120 seconds with a measured one.</p>
@@ -595,14 +631,122 @@
     <ul>
       <li><b>Both parts hold:</b> M3 and M4 are supported, and the explanation design stands.</li>
       <li><b>Fix replay fails:</b> the model does not react to what developers actually fix. Explanations are limited to localisation, and we report this as a key finding.</li>
-      <li><b>Localisation is much worse for first-time authors:</b> author information is distorting the code evidence, and the risk path must be made author-independent, as planned in the discussion paper.</li>
+      <li><b>Localisation is much worse for any process profile,</b> for example first-time authors: process inputs are distorting the code evidence, and the risk path must be made independent of them, as planned in the discussion paper.</li>
     </ul>
   </div>
 </section>
 
-<!-- ================================================================ 11 -->
+<!-- ================================================================ 11 RQ6 -->
 <section class="sec flow">
-  <div class="keep"><h2 id="s11"><span class="n">11</span>Threats to validity</h2>
+  <div class="keep"><h2 id="s11"><span class="n">11</span>RQ6 &middot; Candidate generators</h2>
+  <div class="rq">
+    <div class="rq-head"><span class="pill dark">RQ6</span><span class="pill green">Stage 3</span><span class="rq-q">Which ways of proposing edits give counterfactuals that a developer could make and that look like the real fix?</span></div>
+    <div class="rq-grid">
+      <div><div class="cl">We expect</div><p>Undoing and mutating succeed most often and most cheaply, but mostly localise. A large language model given the code context proposes edits closer to the real fix, but clears fewer flags and costs the most.</p></div>
+      <div><div class="cl">Main measures</div><p>Success, edit size, closeness to the real fix, a rename control, a blind rating, and cost.</p></div>
+      <div><div class="cl">Tests</div><p><b>M3</b> which edits counterfactuals may propose. <b>M4</b> whether they reach the damage.</p></div>
+    </div>
+  </div></div>
+  <p>Added on 24 November 2026, before any Stage 2 result. It runs on the extended model, after RQ5's fix replay. A counterfactual can only be as good as the edits the search may try. Our explanation design takes most candidates from the PR itself, by undoing or restoring part of its change or swapping an operator or a literal, and uses a small code model to fill in one identifier or one statement. On 16 November 2026 the team raised a concern in the methodology document: these edits are small, while a developer's real fix may span several methods or files. <b>Could a large language model, given the code context and a factual explanation of where the concern sits, propose larger edits that look more like the real fix?</b></p>
+
+  <div class="keep"><h3><span class="n">11.1</span>First, how big are real fixes?</h3>
+  <p>Published studies give two pictures:</p>
+  <div class="stats">
+    <div class="stat"><div class="v">4 lines</div><div class="d">median fix in Defects4J, a benchmark of reproducible Java bugs [19]</div></div>
+    <div class="stat"><div class="v">92%</div><div class="d">of Defects4J fixes change a single file [19]</div></div>
+    <div class="stat green"><div class="v">over 80%</div><div class="d">of 9,000 real bugs in six Java projects touched fewer than four source files [20]</div></div>
+    <div class="stat amber"><div class="v">over 70%</div><div class="d">of those fixed files needed two or more repair actions [20]</div></div>
+  </div></div>
+  <p>So fixes usually stay within a few files, yet are often larger than one edit. Whether our budget of three statements fits them is a question about Kafka's own fixes. Before any generator runs, <b>S13</b> measures the later fixes of the buggy PRs: how many files, methods and statements each fix changed, how much of it falls inside the methods the PR itself changed, and how many fixes would fit the budget. It needs only the git history and the damaged lines (S10). If most fixes are small and inside the PR's own methods, small counterfactuals can match them. If many reach other methods and files, only a generator that proposes larger edits can resemble them.</p>
+
+  <div class="keep"><h3><span class="n">11.2</span>What published work offers</h3>
+  <p>Ways of proposing counterfactual edits come from five research areas: program repair, mutation testing, explaining code models, explaining text models and explaining defect models. Our case adds four constraints that most of them were not built for. <b>Edits are made in the source</b> and the graph is rebuilt, so an explanation is something a developer can do. <b>A pull request has no failing test</b> when it is scored, so the risk model's score is the only judge. <b>The search is repeatable and its edits are small,</b> at most three statements. <b>The code is Java,</b> spread over several files, with both versions of every file available. Figure 12 places ten families of techniques against these needs.</p>
+  <figure>
+    <div class="frame"><!--FIG:lit--></div>
+    <figcaption><b>Figure 12.</b> Published families of techniques for proposing counterfactual edits, against what our case needs. Only fix templates meet every need, so they become a new arm. The table below gives the evidence and the gaps.</figcaption>
+  </figure></div>
+  <table class="t compact">
+    <thead><tr><th style="width:18%">Family</th><th style="width:36%">What the evidence says</th><th>Fit with our case</th><th style="width:11%">In RQ6</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Undo part of the change <span class="sub">[21]</span></td><td>Repeatable and needs no model. It builds on GumTree's tree differencing</td><td>Full fit: it edits only the PR's own change and stays small. But it can only say &ldquo;do not make this change&rdquo;, never propose a missing check</td><td><span class="pill">G1</span></td></tr>
+      <tr><td class="k">Mutation operators <span class="sub">[22, 23]</span></td><td>PIT is mature, open source and repeatable. The authors of &mu;BERT found that hand-written operators often give unnatural code</td><td>Fits for single tokens. In [20] over 70% of fixed files needed two or more repair actions, so one token rarely matches a fix</td><td><span class="pill">G2</span></td></tr>
+      <tr class="green"><td class="k">Fix templates <span class="sub">[24]</span></td><td>TBar fixed 74 Defects4J bugs correctly when told where the fault was, and 43 with a realistic fault locator. Open source, Java, repeatable</td><td>Good fit: small, no GPU, and it adds code. Repair checks a patch against a failing test, so here a template that clears a flag is a repair direction, not a verified fix</td><td><span class="pill green">G7, new</span></td></tr>
+      <tr><td class="k">Masked language model <span class="sub">[11, 23, 25, 26]</span></td><td>Cito et al. flipped BERT-like code models with masked-token edits. AlphaRepair repairs bugs this way without training on fixes</td><td>Fits for single tokens. ALERT shows that a natural rename that keeps behaviour can flip a code model, which is brittleness, not an explanation</td><td><span class="pill">G4</span></td></tr>
+      <tr><td class="k">Fill in the middle <span class="sub">[17, 27, 28]</span></td><td>Seeing the code after the gap gave more fixes, and more that compile [28]. Open models from 1B parameters, repeatable with beam search</td><td>Good fit for small additions on a local GPU. Where to put the gap must come from elsewhere: our factual explanation</td><td><span class="pill">G3</span></td></tr>
+      <tr><td class="k">Edits learned from fixes <span class="sub">[29]</span></td><td>Mutants learned from about 787,000 bug fixes. 9% to 45% of them resembled real bugs</td><td>Partial: it learns how bugs are introduced and needs training on fix pairs. Zero-shot models now repair without such training [25]</td><td><span class="pill grey">not used</span></td></tr>
+      <tr><td class="k">Instruction-following LLM <span class="sub">[28, 30, 31, 32]</span></td><td>ChatRepair fixed 162 of 337 benchmark bugs at about $0.42 each, feeding test results back. In CounterACT, edits guided by a plan fixed 28 of 40 bugs and passed their tests more often than unguided ones</td><td>Partial: edits the size of real fixes, but output varies unless the model is pinned and every answer cached, edits exceed the budget, and it may recall a fix it saw in training</td><td><span class="pill">G5</span></td></tr>
+      <tr><td class="k">LLM-written counterfactuals <span class="sub">[33 to 37]</span></td><td>Fluent but not minimal, and often fail to flip harder tasks [35, 36]. MiCE masks where gradients point, then fills. VISION writes code pairs to train a GNN, and notes some are unrealistic</td><td>Partial: measured on text, or used as training data. MiCE's &ldquo;mask where the explanation points, then fill&rdquo; is what G3 and G4 do</td><td><span class="pill grey">evidence</span></td></tr>
+      <tr><td class="k">Graph-space counterfactuals <span class="sub">[6, 7, 38]</span></td><td>CF-GNNExplainer flips most predictions by removing fewer than 3 edges. CFExplainer beat factual explainers on four vulnerability models</td><td>No fit: a deleted syntax-tree edge is not an edit a developer can make, as RQ2 measured on the current model</td><td><span class="pill grey">baseline</span></td></tr>
+      <tr><td class="k">Plans on metrics <span class="sub">[32, 39 to 42]</span></td><td>A 2025 evaluation found that such guidance does not guarantee the prediction changes, and departs from the changes developers make [42]</td><td>No fit: they change numbers, not code. Their evaluation, overlap with what developers changed later, is our closeness to the fix</td><td><span class="pill grey">measure</span></td></tr>
+    </tbody>
+  </table>
+  <div class="keep"><div class="label">What the review changes in RQ6</div>
+  <div class="fcards" style="margin-bottom:0">
+    <div class="fc"><span class="i">1</span><p><b>A new arm, G7 fix templates.</b> It is the only family that proposes additions, is repeatable and needs no GPU. If it does as well as the code model, the explanation engine can drop the model.</p></div>
+  </div></div>
+  <div class="fcards">
+    <div class="fc"><span class="i">2</span><p><b>The factual explanation is the language model's plan.</b> CounterACT's plan-guided edits and CodeReviewer's refinement of code to answer a review comment both give the model a stated problem. The pilot also tries ChatRepair's design: the model sees the rebuilt score after each attempt and tries again, up to three times.</p></div>
+    <div class="fc"><span class="i">3</span><p><b>A rename control.</b> Renames that keep behaviour, made as ALERT makes them, are scored on every flagged PR. A flag such a rename clears shows that the model reacts to names there. Such flips are reported and never count as counterfactuals.</p></div>
+    <div class="fc"><span class="i">4</span><p><b>Graph-space and metric-space methods propose no candidates,</b> because their edits cannot be made in code. Published success rates do not carry over either: they come from Defects4J, QuixBugs and tabular data, so every generator is measured on our PRs.</p></div>
+  </div>
+
+  <div class="keep"><h3><span class="n">11.3</span>Eight generators, one search</h3>
+  <figure>
+    <div class="frame"><!--FIG:rq6--></div>
+    <figcaption><b>Figure 13.</b> RQ6 runs one search with different candidate generators. <span class="how"><b>How to read it:</b> only the source of the candidate edits changes. Every candidate goes through the same rebuild and the same frozen model, so the arms differ only in what they propose.</span></figcaption>
+  </figure></div>
+  <table class="t compact">
+    <thead><tr><th style="width:21%">Arm</th><th>Where candidates come from</th><th style="width:19%">What it can propose</th><th style="width:11%">Needs</th></tr></thead>
+    <tbody>
+      <tr class="grey"><td class="k">G0 Random <span class="sub">baseline</span></td><td>random edits allowed by the edit policy</td><td>one to three statements</td><td>nothing</td></tr>
+      <tr><td class="k">G1 Undo</td><td>the PR's own edit script: remove added code, restore removed code, revert a changed expression</td><td>removals and restorations</td><td>nothing</td></tr>
+      <tr><td class="k">G2 Mutate</td><td>operator and literal swaps, enumerated</td><td>single-token changes</td><td>nothing</td></tr>
+      <tr><td class="k">G3 Fill in the middle</td><td>a small code model, Qwen2.5-Coder-1.5B [18] trained to fill in the middle [17], writes one identifier or one statement into a gap</td><td>small additions</td><td>a GPU</td></tr>
+      <tr><td class="k">G4 Masked model</td><td>a masked language model fills single identifiers and tokens, as in Cito et al. [11]</td><td>single-token changes</td><td>a small GPU</td></tr>
+      <tr><td class="k">G5 LLM with context</td><td>a large language model is given the PR's changed code, the surrounding code and a factual explanation of where the concern sits: the methods whose removal moves the score most. It is asked for edits that address that concern</td><td>larger edits, possibly across methods and files</td><td>API calls</td></tr>
+      <tr class="blue"><td class="k">G6 The engine</td><td>G1 to G3 together, as the tiered search of RQ5</td><td>all of the above</td><td>a GPU</td></tr>
+      <tr class="green"><td class="k">G7 Fix templates <span class="sub">new</span></td><td>TBar's fix patterns [24] at the places the factual explanation points to: add a null or range check, wrap a statement in an if or a try, change a condition</td><td>small additions and guards</td><td>nothing</td></tr>
+    </tbody>
+  </table>
+  <p>Every arm except G5 keeps RQ5's edit policy and budget: at most three statement-level edits that parse and use only names already in the file. G5 may propose edits up to the size of a typical real fix, set from S13 before G5 runs, because larger edits are the point of the arm. Every edit is rebuilt and scored by the same frozen model, so a counterfactual is always checked by the model it explains.</p>
+  <div class="callout">
+    <div class="cl">The large language model arm</div>
+    <p>A hosted frontier model is the main arm. It is pinned to a dated version and every response is cached, so a rerun repeats exactly and costs nothing more. A pilot of 20 PRs measures the cost and sets how many PRs G5 can cover. It also compares one attempt with up to three attempts that each see the rebuilt score. The same pilot runs on an open 7B code model on the department GPU, which shows how much the stronger model matters and keeps a reference anyone can reproduce. The model never sees the real fix. Kafka's history is very likely in its training data, so an edit that matches the real fix word for word, or nearly, is flagged, and every G5 result is given with and without such edits.</p>
+  </div>
+
+  <h3><span class="n">11.4</span>What is measured</h3>
+  <table class="t compact">
+    <thead><tr><th style="width:24%">Measure</th><th>What it shows</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Success</td><td>share of flagged PRs whose flag a generator clears within the budget</td></tr>
+      <tr><td class="k">Edit size</td><td>statements, lines, methods and files changed</td></tr>
+      <tr><td class="k">Validity</td><td>every edit parses, by construction. On a sample: does the edited file still compile?</td></tr>
+      <tr><td class="k">Size-driven share</td><td>share whose flip disappears when the PR's churn is held at its original value, as in RQ2</td></tr>
+      <tr><td class="k">Rename control</td><td>share of flags cleared by renames that keep behaviour. Reported for each PR, and never counted as counterfactuals</td></tr>
+      <tr class="green"><td class="k">Closeness to the real fix</td><td>for buggy PRs with a traced fix: does the edit touch the fix's methods (hit@1, hit@3), how many of its lines overlap the fix's lines (line F1), and how similar its new code is to the fix's new code</td></tr>
+      <tr><td class="k">Human rating</td><td>a blind rating as in S8, of a sample from every arm. Two questions are sharpened from S8: could the author make this change so the code still builds and passes its tests, and does it address what the later fix addressed? Raters see the fix for the second question only</td></tr>
+      <tr><td class="k">Cost</td><td>calls, tokens, seconds and money per PR, including PRs where nothing is found</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout green">
+    <div class="cl">How we will read the result</div>
+    <ul>
+      <li><b>G5 is clearly closer to the real fix</b> (line F1 or fix similarity higher after Holm correction, with word-for-word matches removed) at similar validity: a large language model given code context and a factual explanation becomes a generator of repair directions, and its larger edits are labelled as such.</li>
+      <li><b>G5 is no closer to the fix than the small-edit generators:</b> the version-one generators stay, and the concern about small edits is answered with evidence.</li>
+      <li><b>G3 adds nothing over G1, G2 and G7</b> in success or closeness: the engine drops the code model and needs no GPU.</li>
+      <li><b>G7 clears flags that G1 and G2 cannot,</b> with edits closer to the real fix: fix templates join the engine.</li>
+      <li><b>Renames that keep behaviour clear many flags:</b> the model reacts to names rather than to what the code does. This is reported as a weakness, and its identifier inputs are revisited.</li>
+      <li><b>Most successful counterfactuals of every arm are size-driven:</b> the extended model's counterfactuals are still about size, and that is reported.</li>
+      <li><b>RQ5's fix replay fails:</b> the generators are compared on localisation only, never as repairs.</li>
+    </ul>
+  </div>
+  <p class="note">Order of work: S13 measures how big real fixes are, S14 runs G0 to G4, G6 and G7 with the rename control, S15 runs the G5 pilot and then G5, and S16 scores closeness to the fix and runs the blind rating. Then comes the Stage 3 report.</p>
+</section>
+
+<!-- ================================================================ 12 -->
+<section class="sec flow">
+  <div class="keep"><h2 id="s12"><span class="n">12</span>Threats to validity</h2>
   <p class="lead">A threat to validity is a reason the results might be wrong or might not generalise. Each is listed with what the study does about it, in the usual four kinds [14].</p>
   <div class="cards threats">
     <div class="card">
@@ -640,11 +784,29 @@
       </dl>
     </div>
   </div>
+  <div class="cards threats">
+    <div class="card">
+      <div class="cl">Stage 2 data</div><h4>Do the two stages see the same inputs?</h4>
+      <dl>
+        <dt>Stage 2's graphs are built from the real change, Stage 1's from the stored file lists</dt><dd>RQ4's readout row, arm D read from the PR node alone, measures the difference (Section 9).</dd>
+        <dt>Four PRs have no real change in the clone</dt><dd>Their recorded commit list stops at 100. They are left out and counted.</dd>
+      </dl>
+    </div>
+    <div class="card">
+      <div class="cl">Stage 3</div><h4>Are the generators compared fairly?</h4>
+      <dl>
+        <dt>Closeness to the real fix is approximate</dt><dd>Location and content measures reported separately, against random and undo baselines.</dd>
+        <dt>The language model may recall the real fix</dt><dd>It never sees the fix. Word-for-word matches are flagged, and results are given with and without them.</dd>
+        <dt>Hosted models change over time</dt><dd>A dated version is pinned and every response is cached.</dd>
+        <dt>Published success rates come from other benchmarks</dt><dd>They guide the design only. Every generator is measured on our PRs.</dd>
+      </dl>
+    </div>
+  </div>
 </section>
 
 <!-- ================================================================ 13 -->
 <section class="sec flow">
-  <div class="keep"><h2 id="s12"><span class="n">12</span>How results change the methodology</h2>
+  <div class="keep"><h2 id="s13"><span class="n">13</span>How results change the methodology</h2>
   <p class="lead">This table is the point of the study. It is fixed now, before any result is known, so that the results can confirm the methodology or change it.</p>
   <table class="t compact">
     <thead><tr><th style="width:7%"></th><th style="width:36%">If we find</th><th>Then, for the methodology</th><th style="width:12%"></th></tr></thead>
@@ -660,13 +822,17 @@
       <tr><td></td><td>code alone matches code and process</td><td>remove process inputs from the model, and report it as a finding</td><td><span class="pill amber">changes</span></td></tr>
       <tr><td class="k">RQ5</td><td>fix replay passes and localisation beats the baselines</td><td>explanations may suggest changes (M3, M4)</td><td><span class="pill green">supports</span></td></tr>
       <tr><td></td><td>fix replay fails</td><td>explanations only localise. The &ldquo;what to change&rdquo; wording of M3 is withdrawn</td><td><span class="pill amber">changes</span></td></tr>
-      <tr><td></td><td>localisation is much worse for first-time authors</td><td>make the risk path author-independent, as planned in the discussion paper</td><td><span class="pill amber">changes</span></td></tr>
+      <tr><td></td><td>localisation is much worse for a process profile, such as first-time authors</td><td>make the risk path independent of process inputs, as planned in the discussion paper</td><td><span class="pill amber">changes</span></td></tr>
+      <tr><td class="k">RQ6</td><td>a language model given code context and a factual explanation is clearly closer to the real fix</td><td>it becomes a generator of repair directions, its larger edits labelled as such</td><td><span class="pill amber">changes</span></td></tr>
+      <tr><td></td><td>no generator beats undoing and mutating on closeness to the fix</td><td>the small-edit generators stay, and the concern about small edits is answered with evidence</td><td><span class="pill green">supports</span></td></tr>
+      <tr><td></td><td>the fill-in-the-middle model adds nothing over undoing, mutating and fix templates</td><td>the explanation engine drops it, and needs no GPU</td><td><span class="pill amber">changes</span></td></tr>
+      <tr><td></td><td>fix templates clear flags that undoing and mutating cannot, closer to the real fix</td><td>fix templates join the explanation engine</td><td><span class="pill amber">changes</span></td></tr>
     </tbody>
   </table></div>
 
   <div class="darkpanel">
     <div class="cl">The study in one paragraph</div>
-    <p>We will test whether our pull request risk model relies on who wrote a change or on what the change does, and whether its explanations reach the code that a later fix repaired. Stage 1 measures the model we inherited: how much it leans on author history and size, how realistic its counterfactuals are, and whether its explanations find the damaged files. Stage 2 repeats the key questions on our extended model, which sees the changed code: whether code adds anything beyond size and history, whether the model reacts to real fixes, and whether its counterfactuals find the damaged lines for new and experienced authors alike. Every possible result already has a consequence for the methodology.</p>
+    <p>We test whether our pull request risk model relies on who wrote a change or on what the change does, and whether its explanations reach the code that a later fix repaired. Stage 1, now complete, measured the model we inherited: how much it leans on process inputs and size, how realistic its counterfactuals are, and whether its explanations find the damaged files. Stage 2 repeats the key questions on our extended model, which sees the changed code and is built from each PR's real change: whether code adds anything beyond size and history, whether the model reacts to real fixes, and whether its counterfactuals find the damaged lines across process profiles. Stage 3 compares the ways of proposing those counterfactuals, from undoing part of the change to a large language model given the code context, against the fixes developers really made. Every possible result already has a consequence for the methodology.</p>
   </div>
 
 
@@ -674,25 +840,24 @@
 
 <!-- ================================================================ 12 -->
 <section class="sec flow">
-  <div class="keep"><h2 id="s13"><span class="n">13</span>Order of work</h2>
-  <p class="lead">Stage 1 needs no new model, so it goes first, and several steps run in parallel.</p>
-  <figure>
-    <div class="frame"><!--FIG:plan--></div>
-    <figcaption><b>Figure 12.</b> The steps by phase. Steps in the first column need only the database and can start the same day. The extended model (S9) is built alongside Stage 1.</figcaption>
-  </figure></div>
+  <div class="keep"><h2 id="s14"><span class="n">14</span>Order of work</h2>
+  <p class="lead">Stage 1 is complete. Stage 2 starts by building the extended model, and Stage 3 follows Stage 2's fix replay.</p>
   <div class="cards three">
-    <div class="card"><div class="cl">First results</div><p>S2 reads only model A's graphs, which build in about ten minutes, and gives the first RQ1 numbers within a day. S0 and S3 have been run; their numbers are in Figures 2 and 4.</p></div>
-    <div class="card"><div class="cl">A dry run first</div><p>Before the RQ2 and RQ3 runs, the code runs on 20 PRs. This only checks that it works end to end. Its results are never reported: 20 PRs support no claim.</p></div>
+    <div class="card"><div class="cl">Stage 1 is complete</div><p>Steps S0 to S8 ran between 19 October and 23 November 2026. Their results are in the Stage 1 results report, <code>Stage1_Results_Report.pdf</code>, next to this design.</p></div>
+    <div class="card"><div class="cl">A dry run first</div><p>Before any search runs on its full sample, its code runs on 20 PRs. This only checks that it works end to end. Its results are never reported: 20 PRs support no claim.</p></div>
     <div class="card"><div class="cl">Where things run</div><p>Steps that read the database (S0, S3, graph builds) run on the laptop, which holds the MongoDB copy. GNN training runs on the laptop GPU or the department server, to which the built graphs are copied. Every long run is started from a terminal with a logged command line.</p></div>
-  </div>
+  </div></div>
   <div class="keep"><h3>What happens next</h3>
   <ol class="steps">
-    <li><b>Review.</b> Agree this design with the supervisors.</li>
-    <li><b>Commit it.</b> Put the design in the repository before any run, so the rules are dated before the results.</li>
-    <li><b>Start the database steps.</b> Freeze the split (S0), run the tabular baselines (S2) and extract the damaged files (S3).</li>
-    <li><b>Run Stage 1.</b> Retrain the current model, then RQ1 to RQ3, and write the Stage 1 report.</li>
-    <li><b>Run Stage 2.</b> Build the extended model alongside Stage 1, then RQ4 and RQ5.</li>
+    <li><b>Build the extended model (S9).</b> Method and AST nodes enter the graph builder and the loader, every Kafka graph is built from the PR's real change, and the model is trained. The build plan is <code>docs/studies/S9_BUILD_PLAN.md</code>, reviewed before any code.</li>
+    <li><b>Extract the damaged lines (S10),</b> then measure how big real fixes are (S13).</li>
+    <li><b>Run Stage 2.</b> RQ4's arms (S11), then RQ5's fix replay and localisation (S12), and the Stage 2 report.</li>
+    <li><b>Run Stage 3.</b> The generators (S14), the language model pilot and arm (S15), closeness to the fix and the blind rating (S16), and the Stage 3 report.</li>
   </ol></div>
+  <figure>
+    <div class="frame"><!--FIG:plan--></div>
+    <figcaption><b>Figure 14.</b> The steps by phase. Stage 1 ran from 19 October to 23 November 2026. S9 builds the extended model next, and S13 can run as soon as the damaged lines exist.</figcaption>
+  </figure>
 </section>
 
 <!-- ================================================================ REFERENCES -->
@@ -717,11 +882,39 @@
     <div class="r"><span class="i">[14]</span><span>C. Wohlin, P. Runeson, M. H&ouml;st, M. C. Ohlsson, B. Regnell and A. Wessl&eacute;n, <i>Experimentation in Software Engineering</i>. Springer, 2012.</span></div>
     <div class="r"><span class="i">[15]</span><span>D. A. da Costa, S. McIntosh, W. Shang, U. Kulesza, R. Coelho and A. E. Hassan, &ldquo;A framework for evaluating the results of the SZZ approach for identifying bug-introducing changes,&rdquo; <i>IEEE Transactions on Software Engineering</i>, vol. 43, no. 7, 2017.</span></div>
     <div class="r"><span class="i">[16]</span><span>Y. Yang, Y. Zhou, J. Liu, Y. Zhao, H. Lu, L. Xu, B. Xu and H. Leung, &ldquo;Effort-aware just-in-time defect prediction: simple unsupervised models could be better than supervised models,&rdquo; in <i>Proc. ACM SIGSOFT International Symposium on Foundations of Software Engineering (FSE)</i>, 2016.</span></div>
+    <div class="r"><span class="i">[17]</span><span>M. Bavarian, H. Jun, N. Tezak, J. Schulman, C. McLeavey, J. Tworek and M. Chen, &ldquo;Efficient training of language models to fill in the middle,&rdquo; <i>arXiv:2207.14255</i>, 2022.</span></div>
+    <div class="r"><span class="i">[18]</span><span>B. Hui, J. Yang, Z. Cui, J. Yang, D. Liu, L. Zhang, T. Liu, J. Zhang, B. Yu and others, &ldquo;Qwen2.5-Coder technical report,&rdquo; <i>arXiv:2409.12186</i>, 2024.</span></div>
+    <div class="r"><span class="i">[19]</span><span>V. Sobreira, T. Durieux, F. Madeiral, M. Monperrus and M. A. Maia, &ldquo;Dissection of a bug dataset: anatomy of 395 patches from Defects4J,&rdquo; in <i>Proc. SANER</i>, 2018.</span></div>
+    <div class="r"><span class="i">[20]</span><span>H. Zhong and Z. Su, &ldquo;An empirical study on real bug fixes,&rdquo; in <i>Proc. ICSE</i>, 2015, pp. 913-923.</span></div>
+    <div class="r"><span class="i">[21]</span><span>J.-R. Falleri, F. Morandat, X. Blanc, M. Martinez and M. Monperrus, &ldquo;Fine-grained and accurate source code differencing,&rdquo; in <i>Proc. ASE</i>, 2014.</span></div>
+    <div class="r"><span class="i">[22]</span><span>H. Coles, T. Laurent, C. Henard, M. Papadakis and A. Ventresque, &ldquo;PIT: a practical mutation testing tool for Java,&rdquo; in <i>Proc. ISSTA</i> (demo), 2016, pp. 449-452.</span></div>
+    <div class="r"><span class="i">[23]</span><span>R. Degiovanni and M. Papadakis, &ldquo;&mu;BERT: mutation testing using pre-trained language models,&rdquo; in <i>Proc. ICST Workshops (Mutation)</i>, 2022, pp. 160-169.</span></div>
+    <div class="r"><span class="i">[24]</span><span>K. Liu, A. Koyuncu, D. Kim and T. F. Bissyand&eacute;, &ldquo;TBar: revisiting template-based automated program repair,&rdquo; in <i>Proc. ISSTA</i>, 2019, pp. 43-54.</span></div>
+    <div class="r"><span class="i">[25]</span><span>C. S. Xia and L. Zhang, &ldquo;Less training, more repairing please: revisiting automated program repair via zero-shot learning,&rdquo; in <i>Proc. ESEC/FSE</i>, 2022.</span></div>
+    <div class="r"><span class="i">[26]</span><span>Z. Yang, J. Shi, J. He and D. Lo, &ldquo;Natural attack for pre-trained models of code,&rdquo; in <i>Proc. ICSE</i>, 2022.</span></div>
+    <div class="r"><span class="i">[27]</span><span>D. Fried, A. Aghajanyan, J. Lin, S. Wang, E. Wallace, F. Shi, R. Zhong, W. Yih, L. Zettlemoyer and M. Lewis, &ldquo;InCoder: a generative model for code infilling and synthesis,&rdquo; in <i>Proc. ICLR</i>, 2023.</span></div>
+    <div class="r"><span class="i">[28]</span><span>C. S. Xia, Y. Wei and L. Zhang, &ldquo;Automated program repair in the era of large pre-trained language models,&rdquo; in <i>Proc. ICSE</i>, 2023.</span></div>
+    <div class="r"><span class="i">[29]</span><span>M. Tufano, C. Watson, G. Bavota, M. Di Penta, M. White and D. Poshyvanyk, &ldquo;Learning how to mutate source code from bug-fixes,&rdquo; in <i>Proc. ICSME</i>, 2019, pp. 301-312.</span></div>
+    <div class="r"><span class="i">[30]</span><span>C. S. Xia and L. Zhang, &ldquo;Automated program repair via conversation: fixing 162 out of 337 bugs for $0.42 each using ChatGPT,&rdquo; in <i>Proc. ISSTA</i>, 2024.</span></div>
+    <div class="r"><span class="i">[31]</span><span>Z. Li, S. Lu, D. Guo, N. Duan and others, &ldquo;Automating code review activities by large-scale pre-training,&rdquo; in <i>Proc. ESEC/FSE</i>, 2022.</span></div>
+    <div class="r"><span class="i">[32]</span><span>K. Oueslati, G. Laberge, M. Lamothe and F. Khomh, &ldquo;Mining action rules for defect reduction planning,&rdquo; <i>Proceedings of the ACM on Software Engineering</i>, vol. 1 (FSE), 2024.</span></div>
+    <div class="r"><span class="i">[33]</span><span>T. Wu, M. T. Ribeiro, J. Heer and D. S. Weld, &ldquo;Polyjuice: generating counterfactuals for explaining, evaluating, and improving models,&rdquo; in <i>Proc. ACL-IJCNLP</i>, 2021, pp. 6707-6723.</span></div>
+    <div class="r"><span class="i">[34]</span><span>A. Ross, A. Marasovi&cacute; and M. E. Peters, &ldquo;Explaining NLP models via minimal contrastive editing (MiCE),&rdquo; in <i>Findings of ACL-IJCNLP</i>, 2021, pp. 3840-3852.</span></div>
+    <div class="r"><span class="i">[35]</span><span>Y. Li, M. Xu, X. Miao, S. Zhou and T. Qian, &ldquo;Prompting large language models for counterfactual generation: an empirical study,&rdquo; in <i>Proc. LREC-COLING</i>, 2024, pp. 13201-13221.</span></div>
+    <div class="r"><span class="i">[36]</span><span>V. B. Nguyen, P. Youssef, C. Seifert and J. Schl&ouml;tterer, &ldquo;LLMs for generating and evaluating counterfactuals: a comprehensive study,&rdquo; in <i>Findings of EMNLP</i>, 2024, pp. 14809-14824.</span></div>
+    <div class="r"><span class="i">[37]</span><span>D. Egea, B. Halder and S. Dutta, &ldquo;VISION: robust and interpretable code vulnerability detection leveraging counterfactual augmentation,&rdquo; in <i>Proc. AAAI/ACM Conference on AI, Ethics, and Society (AIES)</i>, 2025.</span></div>
+    <div class="r"><span class="i">[38]</span><span>M. A. Prado-Romero, B. Prenkaj, G. Stilo and F. Giannotti, &ldquo;A survey on graph counterfactual explanations: definitions, methods, evaluation, and research challenges,&rdquo; <i>ACM Computing Surveys</i>, vol. 56, no. 7, 2024.</span></div>
+    <div class="r"><span class="i">[39]</span><span>C. Pornprasit, C. Tantithamthavorn, J. Jiarpakdee, M. Fu and P. Thongtanunam, &ldquo;PyExplainer: explaining the predictions of just-in-time defect models,&rdquo; in <i>Proc. ASE</i>, 2021.</span></div>
+    <div class="r"><span class="i">[40]</span><span>D. Rajapaksha, C. Tantithamthavorn, J. Jiarpakdee, C. Bergmeir, J. Grundy and W. Buntine, &ldquo;SQAPlanner: generating data-informed software quality improvement plans,&rdquo; <i>IEEE Transactions on Software Engineering</i>, 2022.</span></div>
+    <div class="r"><span class="i">[41]</span><span>K. Peng and T. Menzies, &ldquo;Defect reduction planning (using TimeLIME),&rdquo; <i>IEEE Transactions on Software Engineering</i>, vol. 48, no. 7, pp. 2510-2525, 2022.</span></div>
+    <div class="r"><span class="i">[42]</span><span>G. Lee, H. Ju and S. U.-J. Lee, &ldquo;Can we trust the actionable guidance from explainable AI techniques in defect prediction?,&rdquo; in <i>Proc. SANER</i>, 2025, pp. 476-482.</span></div>
   </div>
 
   <h3 style="margin-top:18pt">Project sources</h3>
   <ul class="plain" style="font-size:8.6pt">
     <li><b>PRismBench database</b>: local MongoDB, <code>prism_kafka_test</code> and <code>prism_camel_test</code>, queried 19 October 2026 for every number marked as measured.</li>
+    <li><b>Stage 1 results</b>: docs/studies/Stage1_Results_Report.pdf (23 November 2026), and step S4's check of the real change, study/data/reproduce_check.md.</li>
+    <li><b>The S9 build plan</b>: docs/studies/S9_BUILD_PLAN.md.</li>
     <li><b>PR_Risk_Main repository</b>: docs/design/EXPLAINABILITY.md, docs/design/EXTENDING_THE_GNN.md, docs/impl/GRAPH_FEATURE_EXPANSION_STATUS.md (size confound, readout dilution), and HeterogeneousGraphBuilding/graph_building/node_encoders.py (the 41 inputs).</li>
     <li><b>Discussion paper</b>: Process Features in the Two-Head Design, 13 October 2026, in docs/studies/Process_Features_Two_Head_Design.pdf.</li>
     <li><b>FYP Journal</b> (Drive): the PR-SZZ comparison on HBase.</li>

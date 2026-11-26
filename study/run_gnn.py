@@ -1,17 +1,20 @@
 """
-S1 and RQ1 (a, b): train the inherited GNN on the frozen split, for each setting and seed.
+S1, RQ1 (a, b) and the S9/S11 runs: train the GNN on the frozen split, for each setting and seed.
 
-Two configurations of the inherited model (design Section 3.3):
+Two configurations of the inherited model (design Section 3.3), and one on version 6 graphs:
 
-    A  the default build: 41 numbers, no text or code embeddings, no sibling PRs
-    B  as the previous team reported it: CodeBERT embeddings on PR, commit and file, plus one sibling
-       PR chosen by author overlap
+    A   the default build: 41 numbers, no text or code embeddings, no sibling PRs
+    B   as the previous team reported it: CodeBERT embeddings on PR, commit and file, plus one sibling
+        PR chosen by author overlap
+    S9  graphs from each PR's real change, with method and ast nodes (docs/studies/S9_BUILD_PLAN.md)
 
 Settings remove feature groups (graph_training/feature_groups.py) before training:
 
     A: full, no_author_history, no_size, size_only, author_history_only,
        no_process, process_only                                           (7 x 5 seeds = 35 runs)
     B: full, no_embeddings, no_siblings                                     (3 x 5 seeds = 15 runs)
+    S9: A (size only), B (process and size), C (no process), D (everything), D_pr_node (D read from
+       the PR node alone), D_no_ast (D without ast nodes), D_mean (the D6 check, never an arm)
 
 Every run calls graph_training/train_gnn.py in its own process with the frozen split, train-only
 normalisation, early stopping and one seed, and writes to study/outputs/gnn/<config>/<setting>/seed<N>/
@@ -21,6 +24,7 @@ is skipped, so the script can be stopped and started again.
     python study/run_gnn.py --config A
     python study/run_gnn.py --config A --settings full --seeds 42      # one run
     python study/run_gnn.py --config B --graph-dir /path/to/kafka_B
+    python study/run_gnn.py --config S9 --settings D --seeds 42 --epochs 2      # smoke and timing
 """
 
 from __future__ import annotations
@@ -50,6 +54,26 @@ SETTINGS = {
         "no_embeddings": ["--drop_groups", "embeddings"],
         "no_siblings": ["--drop_groups", "siblings"],
     },
+    # Arms A to D of RQ4 and their rows (S9_BUILD_PLAN.md section 3). Keeping or dropping groups covers
+    # the method and ast nodes too, so A and B hold no code node at all.
+    "S9": {
+        "A": ["--keep_groups", "size"],
+        "B": ["--keep_groups", "process,size"],
+        "C": ["--drop_groups", "process"],
+        "D": [],
+        "D_pr_node": ["--readout", "pr_only"],
+        "D_no_ast": ["--drop_groups", "ast"],
+        "D_mean": ["--relation_aggr", "in_method=mean"],
+    },
+}
+
+# What every run of a configuration gets before its setting. A and B have none, so their commands stay
+# exactly what Stage 1 used. A setting that names an option replaces its value here.
+BASE_ARGS = {
+    "S9": {
+        "--readout": "per_type", "--max_batch_nodes": "100000", "--ast_hidden_dim": "32",
+        "--relation_aggr": "in_method=max", "--token_vocab_size": "5000", "--token_k": "auto",
+    },
 }
 
 
@@ -65,6 +89,14 @@ def setting_args(name: str) -> list:
                      "or drop:<group> / keep:<group>.")
 
 
+def run_args(config: str, setting: str) -> list:
+    """The configuration's base options, then the setting's, without repeating an option."""
+    extra = setting_args(setting)
+    named = set(extra[::2])
+    base = [x for option, value in BASE_ARGS.get(config, {}).items() if option not in named for x in (option, value)]
+    return base + extra
+
+
 def parse_seeds(text: str) -> list:
     if "-" in text:
         lo, hi = text.split("-")
@@ -74,7 +106,7 @@ def parse_seeds(text: str) -> list:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--config", choices=["A", "B"], required=True)
+    parser.add_argument("--config", choices=["A", "B", "S9"], required=True)
     parser.add_argument("--graph-dir", type=Path, default=None,
                         help="graph pickles (default study/graphs/kafka_<config>)")
     parser.add_argument("--settings", default=None, help="comma-separated (default: all for the config)")
@@ -112,7 +144,7 @@ def main() -> int:
             "--checkpoint_dir", str(out),
             "--dataset_cache_file", str(cache),
             "--num_workers", str(args.num_workers),
-            *setting_args(setting),
+            *run_args(args.config, setting),
         ]
         if args.epochs is not None:
             cmd += ["--epochs", str(args.epochs)]
