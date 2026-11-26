@@ -70,6 +70,102 @@ def legacy_graph_dict(seed: int, n_commit: int = 3, n_file: int = 4, n_author: i
     return g
 
 
+def code_graph_dict(seed: int, n_commit: int = 2, n_file: int = 3, n_author: int = 1,
+                    methods_per_file: int = 1, ast_per_method: int = 3, label: int = 1, pr_number: int = 1,
+                    tokens: "list[str] | None" = None, kind_vocabulary_size: int = 150,
+                    schema_digest_value: "str | None" = None, pipeline_digest: str = "pipe1",
+                    config_digest: str = "conf1", versions_digest: str = "ver1") -> dict:
+    """A version 6 graph dict (graph_schema.CODE_GRAPH_VERSION), small and fully valid: method and ast
+    nodes on `n_file` files, a chain of ast nodes per method, and the inherited part like
+    `legacy_graph_dict`. `n_file=0` gives a PR with no file at all, which the loader drops; every
+    other count gives a Java PR with that many methods and ast nodes."""
+    import graph_schema as gs
+
+    rng = np.random.default_rng(seed)
+    n_method = n_file * methods_per_file
+    n_ast = n_method * ast_per_method
+    n_author = max(n_author, 1)
+
+    def x(n, w):
+        return rng.normal(size=(n, w)).astype(np.float32)
+
+    def edges(pairs):
+        if not pairs:
+            return {"edge_index": np.zeros((2, 0), dtype=np.int64)}
+        return {"edge_index": np.array(list(zip(*pairs)), dtype=np.int64)}
+
+    method_x = x(n_method, len(gs.METHOD_COLUMNS))
+    if n_method:
+        kind_col = rng.integers(len(gs.CHANGE_KINDS), size=n_method)
+        for j, c in enumerate(gs.METHOD_COLUMNS[-len(gs.CHANGE_KINDS):]):
+            method_x[:, gs.METHOD_COLUMNS.index(c)] = (kind_col == j).astype(np.float32)
+    ast_x = x(n_ast, len(gs.AST_COLUMNS))
+    if n_ast:
+        action_col = rng.integers(len(gs.EDIT_ACTIONS), size=n_ast)
+        for j in range(len(gs.EDIT_ACTIONS)):
+            ast_x[:, j] = (action_col == j).astype(np.float32)
+    ast_kind = rng.integers(1, kind_vocabulary_size, size=n_ast).astype(np.int16) if n_ast else \
+        np.zeros(0, dtype=np.int16)
+
+    method_file = [i // max(methods_per_file, 1) for i in range(n_method)] if methods_per_file else []
+    ast_method = [i // max(ast_per_method, 1) for i in range(n_ast)] if ast_per_method else []
+    # A simple chain of ast nodes per method: node 0 of each chain is the root.
+    child = [(i, i - 1) for i in range(n_ast) if ast_per_method and i % ast_per_method != 0]
+
+    table = tokens if tokens is not None else ["foo", "bar", "t:int", "t:String", "baz", "qux"]
+
+    def ragged(n):
+        """One token per node, cycling through `table`, except every third node gets two tokens."""
+        ptr, idx = [0], []
+        for i in range(n):
+            if not table:
+                ptr.append(len(idx))
+                continue
+            idx.append(i % len(table))
+            if i % 3 == 0:
+                idx.append((i + 1) % len(table))
+            ptr.append(len(idx))
+        return np.array(ptr, dtype=np.int32), np.array(idx, dtype=np.int32)
+
+    m_ptr, m_idx = ragged(n_method)
+    a_ptr, a_idx = ragged(n_ast)
+
+    g = legacy_graph_dict(seed, n_commit=n_commit, n_file=n_file, n_author=n_author, label=label,
+                          pr_number=pr_number, drop_reverse=False)
+    g["graph_version"] = "6.0-code-nodes"
+    g["file"]["filenames"] = [f"F{i}.java" for i in range(n_file)]
+    g["file"]["old_paths"] = ["" for _ in range(n_file)]
+    g["file"]["status"] = ["modified" for _ in range(n_file)]
+    g["commit"]["shas"] = [f"{i:040d}" for i in range(n_commit)]
+    g["build"] = {
+        "schema_digest": schema_digest_value or gs.schema_digest(), "pipeline_digest": pipeline_digest,
+        "config_digest": config_digest, "versions_digest": versions_digest,
+        "kind_vocabulary_size": kind_vocabulary_size, "base": "b" * 40, "head": "h" * 40,
+    }
+    g["method"] = {
+        "x": method_x, "num_nodes": n_method, "names": [f"m{i}" for i in range(n_method)],
+        "file_index": np.array(method_file, dtype=np.int32),
+        "span": np.zeros((n_method, 4), dtype=np.int32), "before_span": np.zeros((n_method, 4), dtype=np.int32),
+        "degraded": np.zeros(n_method, dtype=np.uint8), "tok_ptr": m_ptr, "tok_idx": m_idx,
+    }
+    g["ast"] = {
+        "x": ast_x, "num_nodes": n_ast, "kind": ast_kind, "file_index": np.array(ast_method, dtype=np.int32),
+        "before_span": np.zeros((n_ast, 4), dtype=np.int32), "after_span": np.zeros((n_ast, 4), dtype=np.int32),
+        "tok_ptr": a_ptr, "tok_idx": a_idx,
+    }
+    g["tokens"] = list(table)
+    in_method = edges([(i, ast_method[i]) for i in range(n_ast)])
+    part_of = edges([(i, method_file[i]) for i in range(n_method)])
+    child_edges = edges(child)
+    g[("ast", "child_of", "ast")] = child_edges
+    g[("ast", "rev_child_of", "ast")] = {"edge_index": child_edges["edge_index"][::-1].copy()}
+    g[("ast", "in_method", "method")] = in_method
+    g[("method", "rev_in_method", "ast")] = {"edge_index": in_method["edge_index"][::-1].copy()}
+    g[("method", "part_of", "file")] = part_of
+    g[("file", "rev_part_of", "method")] = {"edge_index": part_of["edge_index"][::-1].copy()}
+    return g
+
+
 def _plain(value):
     try:
         import torch
