@@ -218,14 +218,30 @@ python study/s9_checks.py legacy --n 50      # Stage 1 graphs built again
 python study/s9_checks.py summary            # study/data/S9_build_check.md
 ```
 
-Training (on the server, after updating the code there and a look at `nvidia-smi`):
+Training runs on the server, in this order (the routine is under "Running on the department server"):
 
 ```
-python study/run_gnn.py --config S9 --settings D --seeds 42 --epochs 2 --out study/outputs/gnn_smoke   # timing
-python study/run_gnn.py --config S9 --settings D,D_mean --seeds 42-44    # the D6 check
-python study/s9_checks.py d6
-python study/run_gnn.py --config S9 --settings D                          # the extended model, 5 seeds
+python study/run_gnn.py --config S9 --settings D --seeds 42 --epochs 2 --out study/outputs/gnn_smoke   # smoke run
+python study/run_gnn.py --config S9 --settings D,D_mean --seeds 42-44                                   # the D6 check
+python study/run_gnn.py --config S9 --settings A,B,C,D,D_pr_node,D_no_ast                               # RQ4 (S11), 5 seeds each
 ```
+
+The D6 check is read on the laptop, after the runs are copied back:
+
+```
+python study/s9_checks.py d6
+```
+
+- **The smoke run** writes `peak_gpu_mb` and `epoch_seconds` to its `run.json`. If it runs out of GPU
+  memory, lower `--max_batch_nodes` from 100000 to 50000 in the S9 `BASE_ARGS` of `run_gnn.py`. On
+  27 November 2026 it peaked at 312 MB of GPU memory, with 4.5 s per epoch. Run it a second time with
+  `--out study/outputs/gnn_smoke2` (a finished run is skipped). The two `predictions.csv` must be
+  identical, because S9 runs pass `--deterministic`.
+- **The D6 check** decides how a method sums up its ast nodes. If it says `mean`, change `in_method=max`
+  to `in_method=mean` in the S9 `BASE_ARGS` of `run_gnn.py`, and move `study/outputs/gnn/S9/D` aside
+  before the RQ4 runs. Otherwise those runs reuse D's seeds 42 to 44, because a run with a `run.json`
+  is skipped.
+- **D with 5 seeds** is the extended model that S12 explains.
 
 One PR can be scored with a trained run, on the laptop, where MongoDB and the clone are:
 
@@ -248,44 +264,87 @@ python HeterogeneousGraphBuilding/graph_training/score_pr.py --pr 4455 --db-name
 
 ### Running on the department server
 
-The server (`ssh cse-fyp`, VPN off campus) has no MongoDB, so graphs are built on the laptop and
-copied. Check `nvidia-smi` first: the GPU is shared. Running model A's training there lets the laptop
-build model B at the same time.
+The server (`ssh cse-fyp`) answers directly on the campus Wi-Fi and needs the university VPN elsewhere.
+It ignores ping, so test it with `ssh -o ConnectTimeout=8 cse-fyp hostname`. Its GPU and disk are
+shared with other groups.
 
-One-time setup on the server:
+The server trains and nothing else. Graphs are built on the laptop from `prism_kafka_test`, the database
+Stage 1 used, and copied over. The code comes from git, and so do `study/splits` and `study/data`.
+Checks and evaluation run on the laptop, after the runs are copied back.
 
-```
-cd ~/FYP_PR_Risk && python3 -m venv venv && source venv/bin/activate
-pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu126
-pip install torch-geometric==2.7.0 numpy pandas scipy scikit-learn xgboost pymongo tqdm matplotlib
-```
-
-Copy the code, data and graphs from the laptop (Git Bash, from the repository root). `graph_schema.py` is
-needed by the training code, and `study/graphs/kafka_S9` goes the same way as `kafka_A`:
+**The environment.** The server's is `~/FYP_PR_Risk/PR_Risk_Main/.venv` (Python 3.12, made on
+22 November 2026 with the graph requirements: torch 2.10.0+cu128, torch-geometric 2.7.0, lizard and
+tree-sitter). Outside it the server has only `python3`, not `python`. Check it with:
 
 ```
-tar czf - --exclude=__pycache__ study/*.py study/README.md study/splits study/data HeterogeneousGraphBuilding/graph_schema.py HeterogeneousGraphBuilding/graph_training | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xzf -"
-tar cf - study/graphs/kafka_A | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xf -"
+cd ~/FYP_PR_Risk/PR_Risk_Main && source .venv/bin/activate
+python -c "import torch, torch_geometric; print(torch.__version__, torch_geometric.__version__, torch.cuda.is_available())"
 ```
 
-Then, on the server, inside `tmux` so the run survives a dropped connection:
+It should print `2.10.0+cu128 2.7.0 True`. Only if the environment is gone, make it again, inside tmux
+because the download is long (several GB, and `--no-cache-dir` keeps a second copy off the nearly full
+disk):
 
 ```
-cd ~/FYP_PR_Risk/PR_Risk_Main && source ../venv/bin/activate
-python study/s2_tabular.py --graph-dir study/graphs/kafka_A && python study/run_gnn.py --config A && python study/evaluate.py && python study/s5_context_swap.py
+cd ~/FYP_PR_Risk/PR_Risk_Main && python3 -m venv .venv && source .venv/bin/activate
+pip install --no-cache-dir torch==2.10.0 torch-geometric==2.7.0 numpy pandas scipy scikit-learn pymongo tqdm matplotlib
 ```
 
-S2 is repeated there (it takes minutes and is deterministic) so that one `summary.md` holds the GNN
-and tabular results together. S4 and S7 cannot run there: they need MongoDB and the clone.
-
-Copy the results back to the laptop afterwards (Git Bash, from the repository root):
+**Once: the code.** `~/FYP_PR_Risk/PR_Risk_Main` is a clone of the team repository. To run a branch
+that is not merged yet, add the fork that holds it (on the server):
 
 ```
-ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar cf - --exclude=cache study/outputs" | tar xf -
+cd ~/FYP_PR_Risk/PR_Risk_Main && git remote add fork https://github.com/<github-user>/PR_Risk_Main.git
 ```
 
-Model B goes the same way once its graphs exist: copy `study/graphs/kafka_B`, then run step 6 on the
-server.
+Before the first checkout, `git status` should be clean. Code that was copied there with tar shows up
+as local changes.
+
+**Once per build: the graphs** (laptop, Git Bash, repository root). 0.8 GB for `kafka_S9`, which takes
+a while over the VPN:
+
+```
+tar cf - study/graphs/kafka_S9 | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xf -"
+```
+
+Start no run before the copy has finished. Then `ls study/graphs/kafka_S9 | grep -c '^PR_'` on the
+server gives 4395. The graphs need copying again only after a rebuild.
+
+**Each run** (on the server). Use `main`, or a branch from the fork with `git fetch fork && git
+checkout <branch> && git pull`:
+
+```
+cd ~/FYP_PR_Risk/PR_Risk_Main && git status && git checkout main && git pull
+nvidia-smi && df -h ~
+tmux new -A -s study
+```
+
+Then, inside the tmux session:
+
+```
+cd ~/FYP_PR_Risk/PR_Risk_Main && source .venv/bin/activate
+python study/run_gnn.py --config S9 ...      # the run, from step 7
+```
+
+Paste the two blocks separately, because lines pasted after `tmux new` do not reliably run inside the
+session. `-A` joins the session when it exists already. Ctrl-b then d leaves the run going after you
+disconnect, and `tmux attach -t study` returns to it. Every
+`run.json` records the commit it ran from (`git_sha`). In a VS Code Remote-SSH window, start runs
+inside tmux as well, and close the window when you are done, because the editor's server process takes
+a lot of the shared memory.
+
+**Results back** (laptop, Git Bash, repository root). Copy only the training folders:
+
+```
+ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar cf - study/outputs/gnn/S9 study/outputs/gnn_smoke*" | tar xf -
+```
+
+Never copy back the whole `study/outputs`. On the laptop it also holds the check results
+(`s9/checks.json`) and the evaluation files (`summary.md`, `runs.csv`), which the server's copies would
+overwrite. Results stay out of git. The workbooks and reports made from them are committed.
+
+Stage 1's models run there the same way: copy `study/graphs/kafka_A` or `kafka_B`, then
+`python study/run_gnn.py --config A` (or `B`).
 
 ## Reading the outputs
 
@@ -297,7 +356,9 @@ server.
 - **Author history leaks future labels** (`data/author_history_check.md`). Any RQ1 result about author
   history is reported with that caveat.
 - **Determinism**: two runs with the same seed and configuration gave identical predictions
-  (checked on the laptop GPU). Across machines, small differences are possible.
+  (checked on the laptop GPU for Stage 1). S9's model needs `--deterministic` for that, which
+  `run_gnn.py --config S9` passes: without it, two seed-42 runs on the server's GPU differed by up to
+  0.011 in probability (27 November 2026). Across machines, small differences are possible.
 - **RQ3 ranks each PR's real change.** The first S7 run (October 2026) ranked the stored file lists,
   which include files the PR did not change, and resampled (PR, seed) rows as if they were
   independent PRs. The rerun with the current script replaces it: it ranks the real change, adds file
