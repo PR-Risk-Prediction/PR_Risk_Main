@@ -234,9 +234,10 @@ python study/s9_checks.py d6
 
 - **The smoke run** writes `peak_gpu_mb` and `epoch_seconds` to its `run.json`. If it runs out of GPU
   memory, lower `--max_batch_nodes` from 100000 to 50000 in the S9 `BASE_ARGS` of `run_gnn.py`. On
-  27 November 2026 it peaked at 312 MB of GPU memory, with 4.5 s per epoch. Run it a second time with
+  27 November 2026 it peaked at 362 MB of GPU memory, with 8.3 s per epoch (4.5 s without
+  `--deterministic`), so a full run takes at most about 14 minutes. Run it a second time with
   `--out study/outputs/gnn_smoke2` (a finished run is skipped). The two `predictions.csv` must be
-  identical, because S9 runs pass `--deterministic`.
+  identical, because S9 runs pass `--deterministic`. They were, on the server.
 - **The D6 check** decides how a method sums up its ast nodes. If it says `mean`, change `in_method=max`
   to `in_method=mean` in the S9 `BASE_ARGS` of `run_gnn.py`, and move `study/outputs/gnn/S9/D` aside
   before the RQ4 runs. Otherwise those runs reuse D's seeds 42 to 44, because a run with a `run.json`
