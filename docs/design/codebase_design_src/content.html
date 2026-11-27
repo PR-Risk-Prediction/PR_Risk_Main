@@ -101,9 +101,9 @@
   <p class="lead">What the document covers, the conventions it uses, and the terms that recur. Read this page once and the rest can be read in any order.</p></div>
 
   <div class="stats">
-    <div class="stat blue"><div class="v">282</div><div class="d">files in the repository besides this document's own, 144 of them Python with 40,627 lines</div></div>
+    <div class="stat blue"><div class="v">282</div><div class="d">files in the repository besides this document's own, 144 of them Python with 40,692 lines</div></div>
     <div class="stat"><div class="v">66 + 28</div><div class="d">files inherited (14 since changed by us), and files recovered from history</div></div>
-    <div class="stat green"><div class="v">299</div><div class="d">unit tests in five suites, all passing on 27 November 2026</div></div>
+    <div class="stat green"><div class="v">302</div><div class="d">unit tests in five suites, all passing on 27 November 2026</div></div>
     <div class="stat amber"><div class="v">28 open</div><div class="d">of the 47 known issues. The other 19 are fixed and kept struck through</div></div>
   </div>
 
@@ -195,7 +195,7 @@
       <tr><td>13</td><td class="k">Multi-label pipeline</td><td><code>Multi-Label-pipeline/</code></td><td><span class="pill grey">inherited</span></td><td>Label risk types with active learning and three local LLMs. Cannot run yet</td></tr>
       <tr><td>14</td><td class="k">Tools and visualisation</td><td><code>tools/</code>, <code>HGB/graph_visualization/</code></td><td>mixed</td><td>PR heads into the clone, CSV exports, the AST corpus measurement, drawings of legacy and version 6 graphs</td></tr>
       <tr><td>15</td><td class="k">The empirical study</td><td><code>study/</code></td><td><span class="pill">ours</span></td><td>Steps S0 to S9: split, baselines, training runs, explanation tests, S9 checks, workbook</td></tr>
-      <tr><td>16</td><td class="k">Test suites</td><td><code>*/tests/</code>, <code>HGB/run_tests.py</code></td><td><span class="pill">ours</span></td><td>299 unit tests, including the goldens that lock Stage 1</td></tr>
+      <tr><td>16</td><td class="k">Test suites</td><td><code>*/tests/</code>, <code>HGB/run_tests.py</code></td><td><span class="pill">ours</span></td><td>302 unit tests, including the goldens that lock Stage 1</td></tr>
       <tr><td>17</td><td class="k">Documents and tooling</td><td><code>docs/</code>, <code>.claude/</code>, root markdown</td><td><span class="pill">ours</span></td><td>Analysis, design and studies, the PDF report kit, and the PR review skill</td></tr>
       <tr><td>18</td><td class="k">Recovered files</td><td><code>recovered/</code></td><td><span class="pill red">recovered</span></td><td>Evidence from the source repository's deleted history. Never run</td></tr>
     </tbody>
@@ -321,7 +321,7 @@ python HeterogeneousGraphBuilding/graph_visualization/visualize_graph.py --from-
   <p>The visualizer writes its PNG drawings and <code>graph_summary_pr&lt;N&gt;.txt</code> into <code>visualizations/</code>, which git ignores. Open them in VS Code or any image viewer. A legacy graph draws the same way from <code>study/graphs/kafka_A</code> or <code>kafka_B</code>. <code>--method</code> draws the trees of the methods whose name contains the text, instead of the six that changed most. Section 14 says what each drawing shows.</p>
 
   <div class="keep"><h3><span class="n">3.6</span>Tests</h3>
-  <pre class="cmd">python HeterogeneousGraphBuilding/run_tests.py              <span class="c"># all five suites, each in its own interpreter: 299 tests</span>
+  <pre class="cmd">python HeterogeneousGraphBuilding/run_tests.py              <span class="c"># all five suites, each in its own interpreter: 302 tests</span>
 python HeterogeneousGraphBuilding/run_tests.py training     <span class="c"># only the suites whose name contains "training"</span></pre></div>
   <p>Set <code>RECORD_GOLDENS=1</code> only to record the Stage 1 golden values again from unmodified code. Section 16 says what each suite covers.</p>
 
@@ -811,11 +811,11 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
 
   <div class="callout">
     <div class="cl">Fixed by us in the training loop, for the study</div>
-    <p>Class weights come from the training split only. No stale checkpoint is loaded as a fallback. Seeds are fixed and kernels deterministic: two runs with one seed gave identical predictions on the laptop GPU. Normalisation is fitted on the training split only. Every run saves its per-PR predictions. The time split is the default, because a random split lets the model learn from PRs merged after the ones it is tested on.</p>
+    <p>Class weights come from the training split only. No stale checkpoint is loaded as a fallback. Seeds are fixed. GPU kernels repeat exactly only with <code>--deterministic</code>, which S9 runs pass: without it, two seed-42 runs of S9 on the server differed by up to 0.011 in probability. Legacy runs on the laptop GPU repeated exactly without it. Normalisation is fitted on the training split only. Every run saves its per-PR predictions. The time split is the default, because a random split lets the model learn from PRs merged after the ones it is tested on.</p>
   </div>
 
   <div class="fcard">
-    <div class="fh"><span class="fn">train_gnn.py</span><span class="pill amber">changed</span><span class="pill dark">S9</span><span class="ln">1,539 lines</span></div>
+    <div class="fh"><span class="fn">train_gnn.py</span><span class="pill amber">changed</span><span class="pill dark">S9</span><span class="ln">1,560 lines</span></div>
     <div class="path">HGB/graph_training/train_gnn.py</div>
     <p>The training script. Loads graphs from folders or MongoDB (with a dataset cache keyed by the loader version), splits them (time order, fixed CSVs, cross-project folders, or random), normalises, masks the feature groups a setting removes, trains with focal or weighted loss, picks a threshold (fixed, or the best recall at a target precision), and writes the run folder.</p>
     <dl>
@@ -1062,7 +1062,7 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
   </figure></div>
 
   <div class="fcard">
-    <div class="fh"><span class="fn">run_gnn.py</span><span class="pill">ours</span><span class="pill dark">S9</span><span class="ln">172 lines</span></div>
+    <div class="fh"><span class="fn">run_gnn.py</span><span class="pill">ours</span><span class="pill dark">S9</span><span class="ln">176 lines</span></div>
     <div class="path">study/run_gnn.py</div>
     <p>Trains the GNN on the frozen split for each setting and seed, one <code>train_gnn.py</code> process per run, and skips runs that finished, so it can be stopped and started again. A setting removes or keeps feature groups (section 11).</p>
     <dl>
@@ -1137,7 +1137,7 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
 <!-- ================================================================ 16 -->
 <section class="sec">
   <div class="keep"><h2 id="s16"><span class="n">16</span>Test suites</h2>
-  <p class="lead">299 unit tests in five suites, all written by us since the AST work began, with the standard library's <code>unittest</code> only. They run with one command, each suite in its own interpreter, because <code>graph_building</code> and <code>graph_training</code> are folders of scripts that import each other by bare name. The inherited code has no tests of its own. Golden tests lock the parts of it the study depends on.</p>
+  <p class="lead">302 unit tests in five suites, all written by us since the AST work began, with the standard library's <code>unittest</code> only. They run with one command, each suite in its own interpreter, because <code>graph_building</code> and <code>graph_training</code> are folders of scripts that import each other by bare name. The inherited code has no tests of its own. Golden tests lock the parts of it the study depends on.</p>
   <figure>
     <div class="frame"><!--FIG:tests--></div>
     <figcaption><b>Figure 18.</b> Which component each test file covers, and how many tests it has. <span class="how"><b>How to read it:</b> a filled dot is the component the file is written for. A hollow dot is one it also exercises. Dark rows are golden tests, which lock Stage 1 behaviour against values recorded from the unmodified code.</span></figcaption>
@@ -1148,9 +1148,9 @@ python study/export_workbook.py --recalc                   <span class="c"># stu
     <tbody>
       <tr><td class="k">ast_pipeline</td><td><code>HGB/ast_pipeline/tests/</code></td><td class="num">87</td><td><code>helpers.py</code> runs the pipeline on two versions of a Java fixture. Most fixtures are realistic edits the pipeline once got wrong</td></tr>
       <tr><td class="k">graph_building</td><td><code>HGB/graph_building/tests/</code></td><td class="num">46</td><td><code>support.py</code> (an in-memory MongoDB, golden helpers), <code>fixtures.py</code> (documents shaped like PRismBench's). <code>test_pr_graph.py</code> builds a throwaway git repository</td></tr>
-      <tr><td class="k">graph_training</td><td><code>HGB/graph_training/tests/</code></td><td class="num">101</td><td><code>support.py</code> (synthetic legacy and version 6 graphs), <code>training_fixture.py</code> (a small training set and a trained run)</td></tr>
+      <tr><td class="k">graph_training</td><td><code>HGB/graph_training/tests/</code></td><td class="num">103</td><td><code>support.py</code> (synthetic legacy and version 6 graphs), <code>training_fixture.py</code> (a small training set and a trained run)</td></tr>
       <tr><td class="k">graph_visualization</td><td><code>HGB/graph_visualization/tests/</code></td><td class="num">38</td><td><code>viz_fixtures.py</code>: a hand-made version 6 graph with real kind ids, and legacy graphs with long layers or a sibling PR</td></tr>
-      <tr><td class="k">study</td><td><code>study/tests/</code></td><td class="num">27</td><td>None</td></tr>
+      <tr><td class="k">study</td><td><code>study/tests/</code></td><td class="num">28</td><td>None</td></tr>
     </tbody>
   </table></div>
 
@@ -1320,7 +1320,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
   <div class="callout green">
     <div class="cl">What must hold after the merge</div>
     <ul>
-      <li><b>All 299 tests pass</b> with <code>python HeterogeneousGraphBuilding/run_tests.py</code>, and no golden file changed.</li>
+      <li><b>All 302 tests pass</b> with <code>python HeterogeneousGraphBuilding/run_tests.py</code>, and no golden file changed.</li>
       <li><b>The graph-shaping files are the ones in <code>pr_graph.PIPELINE_FILES</code>.</b> An edit to any of them changes the pipeline digest (<code>3de2ede25a674fda</code> for the current graphs), and the next build rebuilds every graph. Review such an edit as a rebuild.</li>
       <li><b>Stage 1 cannot move.</b> <code>run_gnn.py</code> issues the same A and B commands, and <code>evaluate.py</code> reads only A and B.</li>
       <li><b>Nothing writes to <code>prism_*</code>.</b> Builds take <code>--no-save-to-mongo --work-db-name prrisk_study</code>.</li>
@@ -1410,7 +1410,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>HGB/graph_training/run_files.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">45</td></tr>
 <tr><td><code>HGB/graph_training/score_pr.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">213</td></tr>
 <tr><td><code>HGB/graph_training/token_vocabulary.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">144</td></tr>
-<tr><td><code>HGB/graph_training/train_gnn.py</code></td><td><span class="pill amber">changed</span> <span class="pill dark">S9</span></td><td class="num">1,539</td></tr>
+<tr><td><code>HGB/graph_training/train_gnn.py</code></td><td><span class="pill amber">changed</span> <span class="pill dark">S9</span></td><td class="num">1,560</td></tr>
 <tr><td><code>HGB/graph_training/trained_run.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">93</td></tr>
 <tr><td><code>HGB/graph_training/tune_hyperparameters.py</code></td><td><span class="pill amber">changed</span> <span class="pill dark">S9</span></td><td class="num">738</td></tr>
 <tr class="grey"><td class="k" colspan="3">12&nbsp;&nbsp;Risk scoring (9)</td></tr>
@@ -1457,7 +1457,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>tools/measure_ast_corpus.py</code></td><td><span class="pill">ours</span></td><td class="num">382</td></tr>
 <tr class="grey"><td class="k" colspan="3">15&nbsp;&nbsp;The empirical study (33)</td></tr>
 <tr><td><code>study/.gitignore</code></td><td><span class="pill">ours</span></td><td class="num">9</td></tr>
-<tr><td><code>study/README.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">314</td></tr>
+<tr><td><code>study/README.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">375</td></tr>
 <tr><td><code>study/common.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">224</td></tr>
 <tr><td><code>study/data/S9_build_check.md</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">48</td></tr>
 <tr><td><code>study/data/author_history_check.csv</code></td><td><span class="pill">ours</span></td><td class="num">4,401</td></tr>
@@ -1473,7 +1473,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>study/results/S8_Rating_A.xlsx</code></td><td><span class="pill">ours</span></td><td class="num">binary</td></tr>
 <tr><td><code>study/results/S8_Rating_B.xlsx</code></td><td><span class="pill">ours</span></td><td class="num">binary</td></tr>
 <tr><td><code>study/results/Stage1_Results.xlsx</code></td><td><span class="pill">ours</span></td><td class="num">binary</td></tr>
-<tr><td><code>study/run_gnn.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">172</td></tr>
+<tr><td><code>study/run_gnn.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">176</td></tr>
 <tr><td><code>study/s0_check_author_history.py</code></td><td><span class="pill">ours</span></td><td class="num">154</td></tr>
 <tr><td><code>study/s0_freeze_split.py</code></td><td><span class="pill">ours</span></td><td class="num">119</td></tr>
 <tr><td><code>study/s2_tabular.py</code></td><td><span class="pill">ours</span></td><td class="num">186</td></tr>
@@ -1519,7 +1519,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>HGB/graph_training/tests/test_legacy_golden.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">120</td></tr>
 <tr><td><code>HGB/graph_training/tests/test_score_pr.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">110</td></tr>
 <tr><td><code>HGB/graph_training/tests/test_token_vocabulary.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">173</td></tr>
-<tr><td><code>HGB/graph_training/tests/test_train_code_run.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">132</td></tr>
+<tr><td><code>HGB/graph_training/tests/test_train_code_run.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">152</td></tr>
 <tr><td><code>HGB/graph_training/tests/test_train_gnn_cache.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">54</td></tr>
 <tr><td><code>HGB/graph_training/tests/test_trained_run.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">132</td></tr>
 <tr><td><code>HGB/graph_training/tests/training_fixture.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">65</td></tr>
@@ -1529,7 +1529,7 @@ RECORD_GOLDENS=1 python HeterogeneousGraphBuilding/run_tests.py <span class="c">
 <tr><td><code>HGB/run_tests.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">57</td></tr>
 <tr><td><code>study/tests/goldens/run_gnn_A.json</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">10</td></tr>
 <tr><td><code>study/tests/goldens/run_gnn_B.json</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">6</td></tr>
-<tr><td><code>study/tests/test_s9.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">315</td></tr>
+<tr><td><code>study/tests/test_s9.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">322</td></tr>
 <tr><td><code>study/tests/test_stage1_runner.py</code></td><td><span class="pill">ours</span> <span class="pill dark">S9</span></td><td class="num">67</td></tr>
 <tr class="grey"><td class="k" colspan="3">17&nbsp;&nbsp;Documents, report kit and review tooling (89)</td></tr>
 <tr><td><code>.claude/skills/fyp-code-review/README.md</code></td><td><span class="pill">ours</span></td><td class="num">96</td></tr>

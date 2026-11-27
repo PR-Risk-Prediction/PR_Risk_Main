@@ -119,11 +119,11 @@ TEST_ROWS = [
     ("graph_training", [("test_batching.py", 6, "training", ""), ("test_code_feature_groups.py", 11, "training", ""),
                         ("test_code_graph_data.py", 25, "training", "v6"), ("test_code_model.py", 14, "training", ""),
                         ("test_legacy_golden.py", 7, "training", "golden"), ("test_score_pr.py", 10, "training", "v6"),
-                        ("test_token_vocabulary.py", 13, "training", ""), ("test_train_code_run.py", 9, "training", ""),
+                        ("test_token_vocabulary.py", 13, "training", ""), ("test_train_code_run.py", 11, "training", ""),
                         ("test_train_gnn_cache.py", 2, "training", ""), ("test_trained_run.py", 4, "training", "")]),
     ("graph_visualization", [("test_graph_view.py", 26, "tools", "v6,builder"),
                              ("test_visualize_graph.py", 12, "tools", "")]),
-    ("study", [("test_s9.py", 25, "study", "v6"), ("test_stage1_runner.py", 2, "study", "golden")]),
+    ("study", [("test_s9.py", 26, "study", "v6"), ("test_stage1_runner.py", 2, "study", "golden")]),
 ]
 
 
