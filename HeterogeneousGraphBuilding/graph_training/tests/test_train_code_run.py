@@ -5,10 +5,13 @@ the run. Also one legacy run, which must still take the inherited path.
 
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import pickle
 import unittest
 import warnings
+from unittest import mock
 
 import torch
 
@@ -64,6 +67,23 @@ class TrainRun(TrainingFixture):
         a, _ = self.train(folder, name="first")
         b, _ = self.train(folder, name="second")
         self.assertEqual((a / "predictions.csv").read_text(), (b / "predictions.csv").read_text())
+
+    def test_the_deterministic_switch_holds_for_the_run_only(self):
+        seen = []
+        before = torch.are_deterministic_algorithms_enabled()
+        with mock.patch.object(train_gnn, "_train", lambda *a: seen.append(torch.are_deterministic_algorithms_enabled())):
+            train_gnn.main(argparse.Namespace(deterministic=True))
+            train_gnn.main(argparse.Namespace(deterministic=False))
+        self.assertEqual(seen, [True, before])
+        self.assertEqual(torch.are_deterministic_algorithms_enabled(), before)
+        self.assertEqual(os.environ.get("CUBLAS_WORKSPACE_CONFIG"), ":4096:8")
+
+    def test_a_deterministic_run_records_the_switch_and_trains_as_before_on_the_cpu(self):
+        folder = self.graphs(code_pr)
+        strict, record = self.train(folder, "--deterministic", name="strict", epochs=1)
+        plain, _ = self.train(folder, name="plain", epochs=1)
+        self.assertTrue(record["args"]["deterministic"])
+        self.assertEqual((strict / "predictions.csv").read_text(), (plain / "predictions.csv").read_text())
 
     def test_the_vocabulary_is_fitted_on_the_training_split(self):
         folder = self.graphs(code_pr)
