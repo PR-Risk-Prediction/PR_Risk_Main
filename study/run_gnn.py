@@ -69,10 +69,13 @@ SETTINGS = {
 
 # What every run of a configuration gets before its setting. A and B have none, so their commands stay
 # exactly what Stage 1 used. A setting that names an option replaces its value here.
+# An option with the value None is a switch. S9 runs are deterministic because two seed-42 smoke runs on
+# the server's GPU differed without it (27 November 2026).
 BASE_ARGS = {
     "S9": {
         "--readout": "per_type", "--max_batch_nodes": "100000", "--ast_hidden_dim": "32",
         "--relation_aggr": "in_method=max", "--token_vocab_size": "5000", "--token_k": "auto",
+        "--deterministic": None,
     },
 }
 
@@ -93,7 +96,8 @@ def run_args(config: str, setting: str) -> list:
     """The configuration's base options, then the setting's, without repeating an option."""
     extra = setting_args(setting)
     named = set(extra[::2])
-    base = [x for option, value in BASE_ARGS.get(config, {}).items() if option not in named for x in (option, value)]
+    base = [x for option, value in BASE_ARGS.get(config, {}).items() if option not in named
+            for x in ((option,) if value is None else (option, value))]
     return base + extra
 
 

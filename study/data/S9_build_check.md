@@ -44,4 +44,4 @@ Files 39,725, of them Java 25,368. Java files with a missing side 0, over the pa
 | inherited | pass: 1,060 of 1,066 PRs with one stored commit equal Stage 1 up to file order, 6 lost a commit when they were collected, 0 other differences | 2026-11-26 |
 | unseen | pass: 1,164 of 25,368 Java files have no method node, 0 of them with a code change | 2026-11-26 |
 | methods | pass: 46,079 changed methods, 57,000 added or deleted and 12,891 files changed outside methods, 0 of them without a node. 470 of 632,878 unchanged methods have one | 2026-11-26 |
-| d6 | not run |  |
+| d6 | in_method uses max: mean minus max +0.0002, the rule needs +0.02 | 2026-11-27 |

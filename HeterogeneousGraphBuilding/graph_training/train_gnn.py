@@ -592,7 +592,25 @@ def code_model_options(args, node_feature_dims: dict, build_info: dict, vocabula
 
 
 def main(args, seed=None, dataset=None):
-    """Main training function"""
+    """Main training function.
+
+    With --deterministic, PyTorch may use only kernels that give the same result every time, so a seed
+    repeats exactly on the GPU too. Without it, the model's scatter sums, max aggregation and token
+    EmbeddingBag add up in an order that changes between runs: two seed-42 smoke runs of S9 on the server
+    differed by up to 0.011 in probability (27 November 2026). The earlier setting is restored after the
+    run, for callers that train more than once in one process."""
+    if not getattr(args, "deterministic", False):
+        return _train(args, seed, dataset)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")   # cuBLAS repeats exactly only with this
+    previous = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        return _train(args, seed, dataset)
+    finally:
+        torch.use_deterministic_algorithms(previous)
+
+
+def _train(args, seed=None, dataset=None):
     if seed is None:
         seed = cfg.SEED
     started = time.time()
@@ -1289,6 +1307,9 @@ def make_parser() -> argparse.ArgumentParser:
                        help='Directory to save checkpoints')
     parser.add_argument('--no_cuda', action='store_true',
                        help='Disable CUDA')
+    parser.add_argument('--deterministic', action='store_true',
+                       help='Use only GPU kernels that repeat exactly, so the same seed gives the same run. '
+                            'Somewhat slower. The study passes it for version 6 graphs')
     
     # Model hyperparameters (override model_config defaults)
     parser.add_argument('--hidden_dim', type=int, default=cfg.HIDDEN_DIM)

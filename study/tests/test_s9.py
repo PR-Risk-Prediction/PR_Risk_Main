@@ -57,6 +57,13 @@ class Settings(unittest.TestCase):
         for config in ("A", "B"):
             self.assertEqual(run_gnn.run_args(config, "full"), [])
 
+    def test_every_s9_run_is_deterministic(self):
+        for setting in run_gnn.SETTINGS["S9"]:
+            args = run_gnn.run_args("S9", setting)
+            self.assertEqual(args.count("--deterministic"), 1, setting)
+            after = args.index("--deterministic") + 1
+            self.assertTrue(after == len(args) or args[after].startswith("--"), "a switch takes no value")
+
 
 class Stage1Evaluation(unittest.TestCase):
     def test_version_6_runs_never_enter_the_stage_1_evaluation(self):
