@@ -29,7 +29,9 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from .diff import EditAction
-from .parse import METHOD_KINDS, KindVocabulary, ParsedFile, Span, iter_named
+from .parse import (
+    METHOD_KINDS, KindVocabulary, MethodDecl, ParsedFile, Span, iter_named, parameter_type_nodes,
+)
 from .prune import PrunedFile, PrunedMethod, RetainedNode
 
 logger = logging.getLogger(__name__)
@@ -69,7 +71,9 @@ HISTOGRAM_KINDS: Dict[str, Tuple[str, ...]] = {
     "n_return": ("return_statement",),
     "n_call": ("method_invocation",),
     "n_ternary": ("ternary_expression",),
-    "n_switch": ("switch_expression", "switch_statement"),
+    # tree-sitter-java parses switch statements and switch expressions alike as
+    # switch_expression. It has no switch_statement kind.
+    "n_switch": ("switch_expression",),
     "n_sync": ("synchronized_statement",),
 }
 
@@ -162,7 +166,10 @@ class MethodNodeRecord:
     parse_ok: bool
     is_file_scope: bool
     measurements: Dict[str, float] = field(default_factory=dict)
+    # name_tokens followed by type_tokens (return type, then parameter types)
     identity_tokens: List[str] = field(default_factory=list)
+    name_tokens: List[str] = field(default_factory=list)
+    type_tokens: List[str] = field(default_factory=list)
     span: Optional[Span] = None
     before_span: Optional[Span] = None
     # Bookkeeping, not a feature: the file was too large for full matching.
@@ -245,77 +252,65 @@ class FileNodes:
         ]
 
 
-class _LizardMeasurements:
-    """Per-method complexity for one file version, matched back by line span."""
-
-    def __init__(self, source: Optional[bytes], path: str):
-        self.by_line: Dict[Tuple[int, int], object] = {}
-        self.by_name: Dict[str, object] = {}
-        if source is None or lizard is None:
-            return
-        try:
-            analysed = lizard.analyze_file.analyze_source_code(
-                path or "X.java", source.decode("utf-8", "replace")
-            )
-        except Exception as exc:  # lizard is not tolerant of odd input
-            logger.debug("lizard failed on %s: %s", path, exc)
-            return
-        for fn in analysed.function_list:
-            self.by_line[(fn.start_line, fn.end_line)] = fn
-            # lizard spells it Class::method; we spell it Class.method
-            self.by_name[fn.name.replace("::", ".")] = fn
-
-    def lookup(self, name: str, span: Optional[Span]):
-        """
-        Line range first, name only as a fallback.
-
-        Names are not unique: overloads and constructors share one, and
-        `by_name` keeps only the last function lizard reports under it, so a
-        name lookup can return another overload's measurements. The span is
-        always known here, so it decides.
-
-        Ranges are scored by overlap over union rather than raw overlap. A
-        method containing an anonymous class overlaps that class's methods
-        completely, so raw overlap would tie. Overlap over union prefers the
-        range that matches in size as well. Line counts are inclusive, which
-        is why both lengths add one: a one-line method overlaps itself by one.
-        """
-        if span is not None:
-            best = None
-            best_score = 0.0
-            for (start, end), fn in self.by_line.items():
-                overlap = min(end, span.end_line) - max(start, span.start_line) + 1
-                if overlap <= 0:
-                    continue
-                union = (end - start + 1) + (span.end_line - span.start_line + 1) - overlap
-                score = overlap / union
-                if score > best_score:
-                    best_score, best = score, fn
-            if best is not None:
-                return best
-        return self.by_name.get(name)
-
-
-def _identity_tokens(method: PrunedMethod) -> List[str]:
+def _measure(decl: Optional[MethodDecl]):
     """
-    Sub-tokens of the method name, return type and parameter types.
+    lizard's function for one method, or None when there is nothing to measure.
+
+    lizard runs on the method's own text inside a wrapper class, without its
+    modifiers. It used to run on the whole file and was matched back by line
+    span. There it loses a method annotated like `@Test(expected = X.class)`,
+    reports no method of some anonymous classes, and can lose track of a whole
+    file, and such a method got no numbers or another method's. Against a count
+    from the syntax tree, in every fifth Kafka PR, the number of code lines was
+    wrong or missing for 4 percent of the methods that way. This way it is
+    missing for 0.1 percent: lizard reports something else than the method when
+    it holds an anonymous class with an initializer block, or is named `record`.
+
+    A method without a body has nothing to measure. The file scope is not a
+    function.
+    """
+    if lizard is None or decl is None or decl.is_file_scope:
+        return None
+    node = decl.node
+    name = node.child_by_field_name("name")
+    if name is None or node.child_by_field_name("body") is None:
+        return None
+    start = next((c.end_byte for c in node.children if c.type == "modifiers"), node.start_byte)
+    text = node.text[start - node.start_byte:].decode("utf-8", "replace")
+    try:
+        functions = lizard.analyze_file.analyze_source_code(
+            "X.java", "class X {\n" + text + "\n}\n"
+        ).function_list
+    except Exception as exc:  # lizard is not tolerant of odd input
+        logger.debug("lizard failed on %s: %s", decl.signature, exc)
+        return None
+    # The method is the outermost function of its name that ends where its text
+    # ends. A method of an anonymous class in it can end on the same line.
+    last_line = 2 + text.count("\n")
+    own_name = name.text.decode("utf-8", "replace")
+    found = [f for f in functions if f.end_line == last_line and f.name.split("::")[-1] == own_name]
+    return min(found, key=lambda f: (f.start_line, -f.token_count), default=None)
+
+
+def _identity_tokens(method: PrunedMethod) -> Tuple[List[str], List[str]]:
+    """
+    Sub-tokens of the method name, and of its return type and parameter types.
 
     These are the "semantic parts" Xu extracts by AST path. Their paths are
     Eclipse JDT names, so they are re-derived here against the tree-sitter
     grammar rather than copied: `MethodDeclaration-SimpleName` becomes the
     `name` field, `MethodDeclaration-SingleVariableDeclaration-SimpleType-
-    SimpleName` becomes `parameters > formal_parameter > type`.
+    SimpleName` becomes `parameters > formal_parameter > type`. Varargs
+    parameters have no `type` field, so their type comes from
+    `parse.parameter_type_nodes`, the same helper the signature uses.
+
+    Returns (name tokens, type tokens).
     """
     decl = method.after_method or method.before_method
     if decl is None or decl.is_file_scope:
-        return []
+        return [], []
 
     node = decl.node
-    tokens: List[str] = []
-
-    name_node = node.child_by_field_name("name")
-    type_node = node.child_by_field_name("type")
-    params = node.child_by_field_name("parameters")
 
     def raw(child) -> str:
         """tree-sitter carries each node's own bytes, so no file slice is needed."""
@@ -326,15 +321,11 @@ def _identity_tokens(method: PrunedMethod) -> List[str]:
         except Exception:
             return ""
 
-    tokens.extend(split_identifier(raw(name_node)))
-    tokens.extend(split_identifier(raw(type_node)))
-    if params is not None:
-        for param in params.children:
-            if param.type not in ("formal_parameter", "spread_parameter"):
-                continue
-            ptype = param.child_by_field_name("type")
-            tokens.extend(split_identifier(raw(ptype)))
-    return tokens
+    names = split_identifier(raw(node.child_by_field_name("name")))
+    types = split_identifier(raw(node.child_by_field_name("type")))
+    for ptype in parameter_type_nodes(node.child_by_field_name("parameters")):
+        types.extend(split_identifier(raw(ptype)))
+    return names, types
 
 
 def _node_tokens(retained: RetainedNode, node) -> Tuple[List[str], List[str]]:
@@ -375,9 +366,13 @@ def _node_tokens(retained: RetainedNode, node) -> Tuple[List[str], List[str]]:
     return identifier, types
 
 
-def _max_depth(decl_node) -> int:
+def _max_depth(decl_node, skip_methods: bool = False) -> int:
     """
     Deepest nesting inside a method, relative to its declaration.
+
+    With ``skip_methods`` (the file scope), method declarations and everything
+    inside them are left out, so the file scope measures only what sits outside
+    every method, as its kind histogram does.
 
     Walked downwards with an explicit stack rather than upwards from every node.
     The upward version re-traversed the ancestor chain per node, which is
@@ -392,9 +387,24 @@ def _max_depth(decl_node) -> int:
         if depth > deepest:
             deepest = depth
         for child in node.children:
-            if child.is_named:
+            if child.is_named and not (skip_methods and child.type in METHOD_KINDS):
                 stack.append((child, depth + 1))
     return deepest
+
+
+def _decl_size(decl) -> int:
+    """Named nodes in a declaration. The file scope counts only nodes outside every method."""
+    if decl is None:
+        return 0
+    count = 0
+    stack = [decl.node]
+    while stack:
+        node = stack.pop()
+        if decl.is_file_scope and node.type in METHOD_KINDS:
+            continue
+        count += 1
+        stack.extend(c for c in node.children if c.is_named)
+    return count
 
 
 def build_file_nodes(
@@ -415,16 +425,11 @@ def build_file_nodes(
     out = FileNodes(path=pruned.path)
     flags = file_flags or {}
 
-    liz_after = _LizardMeasurements(after.source if after else None, pruned.path)
-    liz_before = _LizardMeasurements(before.source if before else None, pruned.path)
-
     after_nodes = list(iter_named(after.root)) if after is not None else []
     before_nodes = list(iter_named(before.root)) if before is not None else []
 
     for method_index, method in enumerate(pruned.methods):
-        record = _build_method_record(
-            method, liz_after, liz_before, flags, pruned.path, pruned.degraded
-        )
+        record = _build_method_record(method, flags, pruned.path, pruned.degraded)
         out.methods.append(record)
 
         # Over the error budget: keep the method node and its parse_ok flag,
@@ -468,8 +473,6 @@ def build_file_nodes(
 
 def _build_method_record(
     method: PrunedMethod,
-    liz_after: _LizardMeasurements,
-    liz_before: _LizardMeasurements,
     flags: Dict[str, bool],
     path: str,
     degraded: bool = False,
@@ -477,16 +480,9 @@ def _build_method_record(
     after_decl = method.after_method
     before_decl = method.before_method
 
-    fn_after = (
-        liz_after.lookup(after_decl.name, after_decl.span)
-        if after_decl is not None
-        else None
-    )
-    fn_before = (
-        liz_before.lookup(before_decl.name, before_decl.span)
-        if before_decl is not None
-        else None
-    )
+    # The file scope gets no lizard numbers, and `is_file_scope` tells the model why.
+    fn_after = _measure(after_decl)
+    fn_before = _measure(before_decl)
 
     def value(fn, attribute: str) -> float:
         return float(getattr(fn, attribute, 0) or 0) if fn is not None else 0.0
@@ -513,38 +509,43 @@ def _build_method_record(
         "n_params_before": par_before,
         "n_params_after": par_after,
         "max_depth_before": float(
-            _max_depth(before_decl.node) if before_decl is not None else 0
+            _max_depth(before_decl.node, method.is_file_scope) if before_decl is not None else 0
         ),
         "max_depth_after": float(
-            _max_depth(after_decl.node) if after_decl is not None else 0
+            _max_depth(after_decl.node, method.is_file_scope) if after_decl is not None else 0
         ),
-        # Fukushima replaced raw LA and LD with relative churn, so we carry the
-        # ratio rather than the counts. Guarded, because a new method has no
-        # before-side size to divide by.
-        "rel_churn": (
-            (method.n_inserted + method.n_deleted) / nloc_before
-            if nloc_before > 0
-            else 0.0
-        ),
+        # Fukushima replaced raw LA and LD with relative churn, so we carry a
+        # ratio rather than the counts. Both parts are syntax nodes: the nodes
+        # the change touched (inserted, deleted, updated or moved) over the
+        # declaration's size on both sides. It runs from 0 to 1, and an added or
+        # deleted method is 1.
+        "rel_churn": _relative_churn(method, before_decl, after_decl),
         "n_inserted": float(method.n_inserted),
         "n_deleted": float(method.n_deleted),
         "n_updated": float(method.n_updated),
-        "n_moved": float(method.n_moved),
+        # both ends of a move: what moved in or within, and what left for another method
+        "n_moved": float(method.n_moved + method.n_left),
         "n_unchanged": float(method.n_unchanged),
         "subtree_size": float(method.subtree_size),
-        # A flag rather than zeroed measurements. lizard does not use
-        # tree-sitter and may still measure a method correctly from a file
-        # tree-sitter found broken, so its numbers are kept and the model is
-        # told the file was over the error budget.
         "parse_ok": 1.0 if method.parse_ok else 0.0,
         "is_file_scope": 1.0 if method.is_file_scope else 0.0,
     }
 
     measurements.update(_kind_histogram(after_decl or before_decl))
 
+    # Over the error budget, every measurement is zeroed and the flag says why
+    # (docs/design/EXTENDING_THE_GNN.md section 5.4, NODE_FEATURE_DESIGN.md
+    # section 2.4). lizard measures text cut out by the broken tree, so its
+    # numbers cannot be trusted either.
+    if not method.parse_ok:
+        measurements = {name: 0.0 for name in measurements}
+        measurements["parse_ok"] = 0.0
+        measurements["is_file_scope"] = 1.0 if method.is_file_scope else 0.0
+
     for flag in ("is_test", "is_config", "is_source"):
         measurements[flag] = 1.0 if flags.get(flag) else 0.0
 
+    name_tokens, type_tokens = _identity_tokens(method)
     return MethodNodeRecord(
         name=method.name,
         file_path=path,
@@ -552,11 +553,21 @@ def _build_method_record(
         parse_ok=method.parse_ok,
         is_file_scope=method.is_file_scope,
         measurements=measurements,
-        identity_tokens=_identity_tokens(method),
+        identity_tokens=name_tokens + type_tokens,
+        name_tokens=name_tokens,
+        type_tokens=type_tokens,
         span=after_decl.span if after_decl is not None else None,
         before_span=before_decl.span if before_decl is not None else None,
         diff_degraded=degraded,
     )
+
+
+def _relative_churn(method: PrunedMethod, before_decl, after_decl) -> float:
+    size = _decl_size(before_decl) + _decl_size(after_decl)
+    if size <= 0:
+        return 0.0
+    touched = method.n_inserted + method.n_deleted + method.n_updated + method.n_moved + method.n_left
+    return min(1.0, touched / size)
 
 
 def _kind_histogram(decl) -> Dict[str, float]:

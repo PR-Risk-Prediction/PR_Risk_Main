@@ -5,6 +5,10 @@ covers what the existing feature set contained, the defects found in it, how the
 built and tested, what the first full run over Apache Kafka produced, and what those results mean
 for training the model on them.
 
+**Update, November 2026.** The method and AST nodes are now in the graph (version 6), built from each PR's
+real change with the fixed pipeline. Where this note and
+[S9_BUILD_PLAN.md](../studies/S9_BUILD_PLAN.md) differ, the plan is what the code does.
+
 ## Concepts in plain language
 
 - A **node feature** is a number attached to one item in the graph, such as a pull request, a

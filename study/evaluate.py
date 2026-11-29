@@ -66,10 +66,18 @@ def best_epoch(pred_path: Path):
     return json.loads(run.read_text()).get("best_epoch") if run.is_file() else None
 
 
+# The GNN configurations of Stage 1. Runs on version 6 graphs (config S9, Stage 2) sit beside them, but one
+# test PR has no version 6 graph, and every row below is scored on the PRs all runs share. Letting them in
+# would change Stage 1's numbers. S11 compares the two stages on their shared PRs instead.
+STAGE1_CONFIGS = ("A", "B")
+
+
 def discover(root: Path):
     for family in ("gnn", "tabular"):
         for path in sorted((root / family).glob("*/*/seed*/predictions.csv")):
             model, setting, seed = path.parts[-4], path.parts[-3], int(path.parts[-2][4:])
+            if family == "gnn" and model not in STAGE1_CONFIGS:
+                continue
             yield family, model, setting, seed, path
 
 

@@ -79,6 +79,10 @@ MAX_NODES_FOR_BOTTOM_UP = 30_000
 # one-token defects live.
 _DELIMITERS = frozenset({"(", ")", "{", "}", "[", "]", ";", ",", ".", "@", "...", "::"})
 
+# Comments are the reader's prose. They never mark a method as changed (prune.py), and their
+# whitespace is collapsed here so that a re-indented comment does not read as an edit.
+COMMENT_KINDS = frozenset({"line_comment", "block_comment"})
+
 
 @dataclass(frozen=True)
 class NodeRef:
@@ -190,13 +194,20 @@ def _precompute(nodes: Sequence, source: bytes) -> Tuple[List[int], List[int]]:
 
 def _leaf_text(node, source: bytes) -> str:
     """
-    A named leaf's text with whitespace collapsed.
+    A named leaf's text, with whitespace collapsed only where it is layout.
 
     A named leaf can still hold several anonymous tokens, for example
     `modifiers` holding `public static`. Collapsing whitespace stops a line
-    break between them from reading as an edit.
+    break between them from reading as an edit, and it does the same for
+    comments. A leaf with no children at all is one token otherwise, and
+    whitespace inside one belongs to the code: a string literal, a text block
+    or a character. Those are compared byte for byte, so adding a space to a
+    message is an edit.
     """
-    return " ".join(_node_text(node, source).decode("utf-8", "replace").split())
+    text = _node_text(node, source).decode("utf-8", "replace")
+    if node.child_count == 0 and node.type not in COMMENT_KINDS:
+        return text
+    return " ".join(text.split())
 
 
 def _significant_tokens(node) -> Tuple[str, ...]:
@@ -621,11 +632,8 @@ def _classify(
 
         before_node = before_nodes[before_i]
 
-        # Update: the node persisted but its text changed. Only meaningful on a
-        # leaf, because an interior node's text is its whole subtree.
-        a_label = _label(node, after_src)
-        b_label = _label(before_node, before_src)
-        if a_label is not None and b_label is not None and a_label != b_label:
+        # Update: the node persisted but its own value changed.
+        if _relabelled(node, before_node, after_src, before_src):
             result.action_after[after_i] = EditAction.UPDATED
             result.action_before[before_i] = EditAction.UPDATED
             result.n_updated += 1
@@ -652,6 +660,24 @@ def _classify(
             result.n_deleted += 1
 
     result.mapping = dict(mapping)
+
+
+def _relabelled(after_node, before_node, after_src: bytes, before_src: bytes) -> bool:
+    """
+    Whether the own value of a matched node changed: a leaf's text, or an
+    interior node's operator and keyword tokens.
+
+    When one side has no value of its own, the tokens decide. `@Override f()`
+    to `@Override public f()` gives a `modifiers` node its first keyword, and
+    comparing two existing values only would call the node unchanged. Tokens
+    exclude delimiters, so an `argument_list` that gains an argument still
+    counts as unchanged.
+    """
+    a_label = _label(after_node, after_src)
+    b_label = _label(before_node, before_src)
+    if a_label is None or b_label is None:
+        return _significant_tokens(after_node) != _significant_tokens(before_node)
+    return a_label != b_label
 
 
 def _parent_changed(

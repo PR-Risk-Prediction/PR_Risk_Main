@@ -7,6 +7,11 @@
 >
 > Produced by `tools/measure_ast_corpus.py` on 2026-09-25 against `prism_kafka_test` and
 > `repos/kafka_repo`. Raw records in `artifacts/ast_corpus_kafka/`.
+>
+> **Superseded.** The size distribution of the graphs that training uses comes from the version 6 build,
+> which reads each PR's real change and counts the fixed pipeline's nodes. It is written by
+> `study/s9_checks.py summary` to `study/data/S9_build_check.md` once the full build has run. The numbers
+> below stay as the record of the first run.
 
 > [!WARNING]
 > **The counts below are provisional.** They were produced before the fixes that followed the

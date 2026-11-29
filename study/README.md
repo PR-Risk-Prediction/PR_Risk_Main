@@ -155,7 +155,18 @@ python study/s8_rating.py score --raters A,B    # Cohen's kappa; disagreements g
 
 Each rater fills in their own workbook alone, before looking at the RQ2 results (design Section 8.5).
 `outputs/s8/key.csv` (not committed) says which search made each item: keep it away from the raters.
-After both are done, settle the disagreements together in `S8_Disagreements.xlsx` and score again.
+
+`score` reports Cohen's kappa and the plain agreement per question, compares question 1 with S6's
+consistency rules, and writes `outputs/s8/ratings.csv` (one row per item, read by `export_workbook.py`)
+and `outputs/s8/summary.md`. The first time, it also writes `results/S8_Disagreements.xlsx`: one row
+per item and question where the answers differ, with both raters' notes. Settle them together:
+
+1. Agree first how to read each question. Most differences come from two readings of a question.
+2. Write the agreed answer (Yes or No) and a few words on why in every row.
+3. Run `score` again, then `export_workbook.py --recalc`. Kappa stays as it was. The shares per edit
+   space use the agreed answers, as a range while differences remain.
+
+`score` never overwrites `S8_Disagreements.xlsx` once it exists.
 
 ### 5. Laptop: model B graphs (about 3.7 hours, sequential, overnight)
 
@@ -176,12 +187,76 @@ python study/evaluate.py
 python study/s5_context_swap.py --config B
 ```
 
+### 7. Stage 2, S9: graphs with method and AST nodes
+
+Version 6 graphs add `method` and `ast` nodes from each PR's real change. The plan, the decisions and the
+checks are in [S9_BUILD_PLAN.md](../docs/studies/S9_BUILD_PLAN.md). Nothing below writes to `prism_*`.
+
+Once, on the laptop:
+
+```
+python -m pip install lizard==1.21.0
+```
+
+The build reads MongoDB and the clone in `repos/kafka_repo`, which needs the PR heads under
+`refs/prrisk/pr/<n>` (`tools/fetch_pr_refs.py`). It can be stopped and started again, and it refuses
+packages that differ from `requirements-graph.txt`. From `HeterogeneousGraphBuilding/graph_building`:
+
+```
+python build_all_graphs.py --db-name prism_kafka_test --repo-owner apache --repo-name kafka --output-dir ../../study/graphs/kafka_S9 --no-save-to-mongo --work-db-name prrisk_study --pr-list ../../study/data/kafka_prs.csv --code-nodes --repo-path ../../repos/kafka_repo
+python build_all_graphs.py --db-name prism_kafka_test --repo-owner apache --repo-name kafka --output-dir ../../study/graphs/kafka_S9 --summarise
+```
+
+Then, from the repository root:
+
+```
+python study/s9_checks.py rebuild --n 50     # a fixed sample built again in a fresh process
+python study/s9_checks.py inherited          # PRs with one stored commit equal Stage 1
+python study/s9_checks.py unseen             # no changed Java file is left out
+python study/s9_checks.py methods            # no changed method is left out, about 4 minutes
+python study/s9_checks.py legacy --n 50      # Stage 1 graphs built again
+python study/s9_checks.py summary            # study/data/S9_build_check.md
+```
+
+Training runs on the server, in this order (the routine is under "Running on the department server"):
+
+```
+python study/run_gnn.py --config S9 --settings D --seeds 42 --epochs 2 --out study/outputs/gnn_smoke   # smoke run
+python study/run_gnn.py --config S9 --settings D,D_mean --seeds 42-44                                   # the D6 check
+python study/run_gnn.py --config S9 --settings A,B,C,D,D_pr_node,D_no_ast                               # RQ4 (S11), 5 seeds each
+```
+
+The D6 check is read on the laptop, after the runs are copied back:
+
+```
+python study/s9_checks.py d6
+```
+
+- **The smoke run** writes `peak_gpu_mb` and `epoch_seconds` to its `run.json`. If it runs out of GPU
+  memory, lower `--max_batch_nodes` from 100000 to 50000 in the S9 `BASE_ARGS` of `run_gnn.py`. On
+  27 November 2026 it peaked at 362 MB of GPU memory, with 8.3 s per epoch (4.5 s without
+  `--deterministic`), so a full run takes at most about 14 minutes. Run it a second time with
+  `--out study/outputs/gnn_smoke2` (a finished run is skipped). The two `predictions.csv` must be
+  identical, because S9 runs pass `--deterministic`. They were, on the server.
+- **The D6 check** decides how a method sums up its ast nodes. If it says `mean`, change `in_method=max`
+  to `in_method=mean` in the S9 `BASE_ARGS` of `run_gnn.py`, and move `study/outputs/gnn/S9/D` aside
+  before the RQ4 runs. Otherwise those runs reuse D's seeds 42 to 44, because a run with a `run.json`
+  is skipped.
+- **D with 5 seeds** is the extended model that S12 explains.
+
+One PR can be scored with a trained run, on the laptop, where MongoDB and the clone are:
+
+```
+python HeterogeneousGraphBuilding/graph_training/score_pr.py --pr 4455 --db-name prism_kafka_test --repo-owner apache --repo-name kafka --repo-path repos/kafka_repo --run-dir study/outputs/gnn/S9/D/seed42
+```
+
 ### Timing
 
 | Step | Where | Time |
 |---|---|---|
 | Model A build | laptop | measured 0.14 s per PR on 60 PRs: about 10 minutes |
 | Model B build | laptop | measured 3.0 s per PR on 60 PRs: about 3.7 hours |
+| S9 build | laptop, one process | measured 68, 73 and 58 minutes for 4,399 PRs. The third build measured lizard per method, and its largest PR took 18 s |
 | S2 | laptop | measured 13 s on 60 PRs; a few minutes for all |
 | One GNN run | laptop GPU | not yet measured on the full data; estimated 2 to 5 minutes, so 1 to 2 hours for model A's 25 runs |
 | S4 | laptop | measured 18 minutes for all 4,399 PRs (20 November 2026) |
@@ -190,43 +265,87 @@ python study/s5_context_swap.py --config B
 
 ### Running on the department server
 
-The server (`ssh cse-fyp`, VPN off campus) has no MongoDB, so graphs are built on the laptop and
-copied. Check `nvidia-smi` first: the GPU is shared. Running model A's training there lets the laptop
-build model B at the same time.
+The server (`ssh cse-fyp`) answers directly on the campus Wi-Fi and needs the university VPN elsewhere.
+It ignores ping, so test it with `ssh -o ConnectTimeout=8 cse-fyp hostname`. Its GPU and disk are
+shared with other groups.
 
-One-time setup on the server:
+The server trains and nothing else. Graphs are built on the laptop from `prism_kafka_test`, the database
+Stage 1 used, and copied over. The code comes from git, and so do `study/splits` and `study/data`.
+Checks and evaluation run on the laptop, after the runs are copied back.
 
-```
-cd ~/FYP_PR_Risk && python3 -m venv venv && source venv/bin/activate
-pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cu126
-pip install torch-geometric==2.7.0 numpy pandas scipy scikit-learn xgboost pymongo tqdm matplotlib
-```
-
-Copy the code, data and graphs from the laptop (Git Bash, from the repository root):
+**The environment.** The server's is `~/FYP_PR_Risk/PR_Risk_Main/.venv` (Python 3.12, made on
+22 November 2026 with the graph requirements: torch 2.10.0+cu128, torch-geometric 2.7.0, lizard and
+tree-sitter). Outside it the server has only `python3`, not `python`. Check it with:
 
 ```
-tar czf - --exclude=__pycache__ study/*.py study/README.md study/splits study/data HeterogeneousGraphBuilding/graph_training | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xzf -"
-tar cf - study/graphs/kafka_A | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xf -"
+cd ~/FYP_PR_Risk/PR_Risk_Main && source .venv/bin/activate
+python -c "import torch, torch_geometric; print(torch.__version__, torch_geometric.__version__, torch.cuda.is_available())"
 ```
 
-Then, on the server, inside `tmux` so the run survives a dropped connection:
+It should print `2.10.0+cu128 2.7.0 True`. Only if the environment is gone, make it again, inside tmux
+because the download is long (several GB, and `--no-cache-dir` keeps a second copy off the nearly full
+disk):
 
 ```
-cd ~/FYP_PR_Risk/PR_Risk_Main && source ../venv/bin/activate
-python study/s2_tabular.py --graph-dir study/graphs/kafka_A && python study/run_gnn.py --config A && python study/evaluate.py && python study/s5_context_swap.py
+cd ~/FYP_PR_Risk/PR_Risk_Main && python3 -m venv .venv && source .venv/bin/activate
+pip install --no-cache-dir torch==2.10.0 torch-geometric==2.7.0 numpy pandas scipy scikit-learn pymongo tqdm matplotlib
 ```
 
-S2 is repeated there (it takes minutes and is deterministic) so that one `summary.md` holds the GNN
-and tabular results together. S4 and S7 cannot run there: they need MongoDB and the clone.
-
-Copy the results back to the laptop afterwards (Git Bash, from the repository root):
+**Once: the code.** `~/FYP_PR_Risk/PR_Risk_Main` is a clone of the team repository. To run a branch
+that is not merged yet, add the fork that holds it (on the server):
 
 ```
-ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar cf - --exclude=cache study/outputs" | tar xf -
+cd ~/FYP_PR_Risk/PR_Risk_Main && git remote add fork https://github.com/<github-user>/PR_Risk_Main.git
 ```
 
-Model B goes the same way once its graphs exist: copy `study/graphs/kafka_B`, then run step 6 on the
-server.
+Before the first checkout, `git status` should be clean. Code that was copied there with tar shows up
+as local changes.
+
+**Once per build: the graphs** (laptop, Git Bash, repository root). 0.8 GB for `kafka_S9`, which takes
+a while over the VPN:
+
+```
+tar cf - study/graphs/kafka_S9 | ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar xf -"
+```
+
+Start no run before the copy has finished. Then `ls study/graphs/kafka_S9 | grep -c '^PR_'` on the
+server gives 4395. The graphs need copying again only after a rebuild.
+
+**Each run** (on the server). Use `main`, or a branch from the fork with `git fetch fork && git
+checkout <branch> && git pull`:
+
+```
+cd ~/FYP_PR_Risk/PR_Risk_Main && git status && git checkout main && git pull
+nvidia-smi && df -h ~
+tmux new -A -s study
+```
+
+Then, inside the tmux session:
+
+```
+cd ~/FYP_PR_Risk/PR_Risk_Main && source .venv/bin/activate
+python study/run_gnn.py --config S9 ...      # the run, from step 7
+```
+
+Paste the two blocks separately, because lines pasted after `tmux new` do not reliably run inside the
+session. `-A` joins the session when it exists already. Ctrl-b then d leaves the run going after you
+disconnect, and `tmux attach -t study` returns to it. Every
+`run.json` records the commit it ran from (`git_sha`). In a VS Code Remote-SSH window, start runs
+inside tmux as well, and close the window when you are done, because the editor's server process takes
+a lot of the shared memory.
+
+**Results back** (laptop, Git Bash, repository root). Copy only the training folders:
+
+```
+ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar cf - study/outputs/gnn/S9 study/outputs/gnn_smoke*" | tar xf -
+```
+
+Never copy back the whole `study/outputs`. On the laptop it also holds the check results
+(`s9/checks.json`) and the evaluation files (`summary.md`, `runs.csv`), which the server's copies would
+overwrite. Results stay out of git. The workbooks and reports made from them are committed.
+
+Stage 1's models run there the same way: copy `study/graphs/kafka_A` or `kafka_B`, then
+`python study/run_gnn.py --config A` (or `B`).
 
 ## Reading the outputs
 
@@ -238,10 +357,19 @@ server.
 - **Author history leaks future labels** (`data/author_history_check.md`). Any RQ1 result about author
   history is reported with that caveat.
 - **Determinism**: two runs with the same seed and configuration gave identical predictions
-  (checked on the laptop GPU). Across machines, small differences are possible.
+  (checked on the laptop GPU for Stage 1). S9's model needs `--deterministic` for that, which
+  `run_gnn.py --config S9` passes: without it, two seed-42 runs on the server's GPU differed by up to
+  0.011 in probability (27 November 2026). Across machines, small differences are possible.
 - **RQ3 ranks each PR's real change.** The first S7 run (October 2026) ranked the stored file lists,
   which include files the PR did not change, and resampled (PR, seed) rows as if they were
   independent PRs. The rerun with the current script replaces it: it ranks the real change, adds file
   occlusion, and resamples PRs.
-- **RQ2's blind rating (S8) is done by hand**, by two team members, before they read the RQ2 results.
-- **Not run yet**: S8's rating; the Camel tabular run; everything in Stage 2.
+- **RQ2's blind rating (S8) is done by hand**, by two team members. Both rated on 23 November 2026,
+  each item blind to the search and to whether the flag was correct. Rater A had seen the S6 summary
+  before rating, which the design ruled out (recorded as a caveat of F19).
+- **S6 lets a count take a fraction.** E1 and E2 take new values from training percentiles, which can fall
+  between whole numbers (21.8 description words), and S6's rules do not check that a count is whole. The
+  raters caught it. The workbook gives the realisable shares without such counterfactuals: they fall by at
+  most 3 points. S6 is not rerun, because S8 rated this run.
+- **Not run yet**: the Camel tabular run, and every run of Stage 2. The full version 6 build ran on
+  26 November 2026 (`data/S9_build_check.md`).

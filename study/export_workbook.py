@@ -39,7 +39,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.properties import PageSetupProperties
 from scipy.stats import wilcoxon
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import cohen_kappa_score, roc_auc_score
 
 from common import DATA, OUTPUTS, REPO, STUDY, a12, bootstrap, holm, read_csv
 
@@ -66,7 +66,7 @@ SHEET_GROUP = {"About": "overview", "Status": "overview", "Interpretation": "ove
                "Prediction": "rq1", "Paired": "rq1", "RQ1_Groups": "rq1", "RQ1_Profiles": "rq1", "RQ1_Swap": "rq1",
                "RQ2_Counterfactuals": "rq2", "RQ3_Files": "rq3", "Size_and_Label": "checks", "Selection_Check": "checks",
                "Data": "checks", "Author_History": "checks", "Runs": "raw", "S6_Results": "raw", "S6_Edits": "raw",
-               "S7_PerPR": "raw", "S7_Mask": "raw", "S0_PRs": "raw", "S0_AuthorRows": "raw"}
+               "S8_Ratings": "raw", "S7_PerPR": "raw", "S7_Mask": "raw", "S0_PRs": "raw", "S0_AuthorRows": "raw"}
 # Pills: light fill, dark text of the same hue, as the journal's status chips.
 PILLS = {"green": ("D9EAD3", "274E13"), "amber": ("FCE5CD", "B45F06"), "red": ("F4CCCC", "990000"),
          "gray": ("EFEFEF", "434343"), "blue": ("CFE2F3", "0B5394"), "purple": ("D9D2E9", "4C2F8F"),
@@ -103,8 +103,8 @@ F3, SIGNED, PCT = "0.000", "+0.000;-0.000;0.000", "0.0%"
 
 SHEETS = ["About", "Status", "Interpretation", "Prediction", "Paired", "RQ1_Groups", "RQ1_Profiles",
           "RQ1_Swap", "RQ2_Counterfactuals", "RQ3_Files", "Size_and_Label", "Selection_Check", "Data",
-          "Author_History", "Derivations", "Runs", "S6_Results", "S6_Edits", "S7_PerPR", "S7_Mask", "S0_PRs",
-          "S0_AuthorRows"]
+          "Author_History", "Derivations", "Runs", "S6_Results", "S6_Edits", "S8_Ratings", "S7_PerPR", "S7_Mask",
+          "S0_PRs", "S0_AuthorRows"]
 
 
 def kind_of(text, rules, default="gray"):
@@ -353,6 +353,26 @@ def rq2_details(edits):
     return out
 
 
+S8_QUESTIONS = ("Could a real pull request look like this?", "Could the author make this change before merging?",
+                "Does it say something about what the code does?")
+# Inputs that may hold a fraction: rates, ratios, averages, times and a commit's relative position. Every other
+# input S6 changes is a count.
+NOT_COUNTS = ("rate", "ratio", "average", "days", "hours", "position")
+
+
+def fractional_count(counterfactual: str) -> bool:
+    """
+    Does an E1 or E2 counterfactual set a count to a fraction, such as "description words of the PR: 77 to 21.8"?
+    S6 takes new values from training percentiles, which can fall between whole numbers, and its consistency rules
+    do not check that a count is whole. The blind rating (S8) caught it.
+    """
+    for part in counterfactual.split("; "):
+        m = re.match(r"^(.*?): (-?[\d.]+) to (-?[\d.]+)$", part)
+        if m and not any(w in m.group(1) for w in NOT_COUNTS) and float(m.group(3)) != int(float(m.group(3))):
+            return True
+    return False
+
+
 def area_pill(area: str) -> str:
     """Pill colour of a finding's area: its research question, or amber for data, baselines and checks."""
     return next((k for prefix, k in (("RQ1", "blue"), ("RQ2", "purple"), ("RQ3", "teal")) if area.startswith(prefix)),
@@ -369,11 +389,23 @@ def shown_length(value) -> int:
     return sum(len(s) for s in literals) - sum(len(s) for s in re.findall(r'TEXT\([^,]+,"([^"]*)"\)', text)) + 6 * numbers
 
 
+class Raw(str):
+    """A ready formula fragment for ev(), such as span() below."""
+
+
+def span(cells, fmt="0%"):
+    """A share shown as one value, or as "low to high" while the two differ (S8, before the raters settle)."""
+    lo, hi = cells
+    return Raw(f'IF(ROUND({lo},4)=ROUND({hi},4),TEXT({lo},"{fmt}"),TEXT({lo},"{fmt}")&" to "&TEXT({hi},"{fmt}"))')
+
+
 def ev(*parts):
-    """Evidence formula: strings stay literal, (ref, format) pairs become TEXT(ref, format)."""
+    """Evidence formula: strings stay literal, (ref, format) pairs become TEXT(ref, format), Raw parts stay as they are."""
     out = []
     for p in parts:
-        if isinstance(p, tuple):
+        if isinstance(p, Raw):
+            out.append(str(p))
+        elif isinstance(p, tuple):
             out.append(f'TEXT({p[0]},"{p[1]}")')
         else:
             out.append('"' + p.replace('"', '""') + '"')
@@ -460,6 +492,9 @@ ABOUT_HEADLINES = {
            "could exist.",
     "F18": "When a real smaller PR clears the warning, it is mostly by moving the tests into a PR of their own: a real "
            "change that says nothing about the code.",
+    "F19": "Two raters, blind to which search made each change, agree that changing any input almost never gives a pull "
+           "request that could exist, while moving files always does. No change was judged by both to say what the "
+           "code does.",
 }
 ABOUT_WORDS = [
     ("Pull request (PR)", "A proposed change to a project: one or more commits that touch one or more files."),
@@ -523,6 +558,7 @@ ABOUT_SHEETS = [
     ("Runs", "One row per trained model, seed and subset. The formulas read these rows."),
     ("S6_Results", "One row per searched PR, edit space and search (RQ2)."),
     ("S6_Edits", "Every counterfactual found, in words (RQ2, and the input to the blind rating)."),
+    ("S8_Ratings", "Both raters' answers and notes for the 60 rated counterfactuals, with the agreed answers (RQ2)."),
     ("S7_PerPR", "One row per explained PR and seed (RQ3)."),
     ("S7_Mask", "Where GNNExplainer puts its weight, per PR and seed (RQ3)."),
     ("S0_PRs", "One row per PR of the study."),
@@ -1083,6 +1119,26 @@ def main() -> None:
             ED.put(i, j, num(v) if c in ("pr_number", "changes", "realisable", "size_driven") else v, "in", box=False)
     ws["S6_Edits"].freeze_panes = "A2"
 
+    # S8: both raters' answers per item, written by s8_rating.py score (the key is joined in, now that both rated)
+    s8_file = OUTPUTS / "s8" / "ratings.csv"
+    s8 = read_csv(s8_file) if s8_file.is_file() else []
+    s8_open = sum(1 for row in s8 for q in (1, 2, 3) if not row[f"q{q}_agreed"])     # differences not yet settled
+    s8cols = ["item", "pr_number", "space", "search", "flag", "realisable", "broken_rules", "q1_a", "q1_b",
+              "q1_agreed", "q2_a", "q2_b", "q2_agreed", "q3_a", "q3_b", "q3_agreed", "counterfactual", "note_a",
+              "note_b"]
+    RT = Sheet(ws["S8_Ratings"], [6, 10, 6, 8, 8, 9, 40, 6, 6, 9, 6, 6, 9, 6, 6, 9, 70, 60, 60])
+    RT.header(1, s8cols)
+    for i, row in enumerate(s8, 2):
+        for j, c in enumerate(s8cols, 1):
+            v = row.get(c, "")
+            RT.put(i, j, num(v) if c in ("pr_number", "realisable") else (v or None), "in", box=False)
+    ws["S8_Ratings"].freeze_panes = "B2"
+    s8last = max(len(s8) + 1, 2)
+    S8L = {c: get_column_letter(i) for i, c in enumerate(s8cols, 1)}
+
+    def s8r(c):
+        return f"S8_Ratings!${S8L[c]}$2:${S8L[c]}${s8last}"
+
     E = Sheet(ws["RQ2_Counterfactuals"], [46, 9, 8] + [11] * 10)
     n_prs6 = len({r["pr_number"] for r in s6_rows})
     E.title("RQ2: what do the current model's counterfactuals change? (model A, seed 42)",
@@ -1200,6 +1256,107 @@ def main() -> None:
                 E.put(r + 2 + i, 1, rule, wrap=True)
                 for j, s in ((4, "E1"), (5, "E2"), (6, "E3")):
                     E.put(r + 2 + i, j, cnt.get(s, 0), "in", "0")
+            nxt = r + 3 + len(broken_counts)
+
+        if s8:
+            # S8: agreement of the two raters, from the answers each gave alone
+            r = nxt
+            E.section(r, "Blind rating (S8): two raters judged 60 of these counterfactuals, 20 per edit space, without "
+                         "knowing which search made them or whether the flag was correct")
+            E.header(r + 1, ["Question", "", "", "Cohen's kappa", "Agreement", "Yes, rater A", "Yes, rater B",
+                             "Both Yes", "Answers differ", "Settled"])
+            for q in range(3):
+                rr = r + 2 + q
+                qa, qb, qg = s8r(f"q{q + 1}_a"), s8r(f"q{q + 1}_b"), s8r(f"q{q + 1}_agreed")
+                x, y = [row[f"q{q + 1}_a"] for row in s8], [row[f"q{q + 1}_b"] for row in s8]
+                E.put(rr, 1, f"{q + 1}. {S8_QUESTIONS[q]}", bold=True, wrap=True)
+                ref[("s8", q, "kappa")] = E.put(rr, 4, float(cohen_kappa_score(x, y)) if len(set(x + y)) > 1 else None,
+                                                "in", "0.00")
+                ref[("s8", q, "agree")] = E.put(rr, 5, f"=SUMPRODUCT(--({qa}={qb}))/COUNTA({qa})", "f", PCT)
+                E.put(rr, 6, f'=COUNTIF({qa},"yes")', "f", "0")
+                E.put(rr, 7, f'=COUNTIF({qb},"yes")', "f", "0")
+                ref[("s8", q, "both")] = E.put(rr, 8, f'=COUNTIFS({qa},"yes",{qb},"yes")', "f", "0")
+                ref[("s8", q, "differ")] = E.put(rr, 9, f"=SUMPRODUCT(--({qa}<>{qb}))", "f", "0")
+                ref[("s8", q, "settled")] = E.put(rr, 10, f'=SUMPRODUCT(({qa}<>{qb})*({qg}<>""))', "f", "0")
+            E.note(r + 5, "Kappa corrects agreement for chance: 0 is chance, above 0.6 is substantial. When one rater gives "
+                          "the same answer to every item, kappa is 0 however often the two agree, so read it with the "
+                          "agreement. Kappa: scikit-learn, from the answers each rater gave alone. Rest: formulas over "
+                          "S8_Ratings.")
+
+            # Share of Yes per edit space, from the agreed answers, as a range while differences are unsettled
+            r += 7
+            E.section(r, "Share of Yes per edit space, from the agreed answers (a range while differences are unsettled)")
+            E.header(r + 1, ["Edit space", "Question", "", "Items", "Agreed Yes", "Still to settle", "Yes, lowest",
+                             "Yes, highest"])
+            rr = r + 2
+            for s in ("E1", "E2", "E3"):
+                for q in range(3):
+                    qg = s8r(f"q{q + 1}_agreed")
+                    E.put(rr, 1, space_name[s], bold=True)
+                    E.put(rr, 2, f"Q{q + 1}")
+                    E.put(rr, 4, f'=COUNTIF({s8r("space")},"{s}")', "f", "0")
+                    E.put(rr, 5, f'=COUNTIFS({s8r("space")},"{s}",{qg},"yes")', "f", "0")
+                    E.put(rr, 6, f'=COUNTIFS({s8r("space")},"{s}",{qg},"")', "f", "0")
+                    ref[("s8share", s, q)] = (E.put(rr, 7, f"=E{rr}/D{rr}", "f", PCT),
+                                              E.put(rr, 8, f"=(E{rr}+F{rr})/D{rr}", "f", PCT))
+                    rr += 1
+            ws["RQ2_Counterfactuals"].conditional_formatting.add(
+                f"G{r + 2}:H{rr - 1}", DataBarRule(start_type="num", start_value=0, end_type="num", end_value=1,
+                                                   color=THEMES["rq2"][1], showValue=True))
+            E.note(rr, "Q1, Q2, Q3: the three questions above. Lowest counts an unsettled difference as No, highest as "
+                       "Yes. Once the raters settle every difference, the two are equal.")
+
+            # Question 1 against S6's own consistency rules
+            r = rr + 2
+            E.section(r, "Question 1 against S6's consistency rules (E1 and E2 items, agreed answers)")
+            E.header(r + 1, ["S6's rules", "", "", "Items", "Raters: a real PR", "Raters: not a real PR",
+                             "Still to settle"])
+            sp, br, q1g = s8r("space"), s8r("broken_rules"), s8r("q1_agreed")
+            for i, (label, rule_test) in enumerate((("At least one rule broken", '"?*"'), ("No rule broken", '""'))):
+                rr = r + 2 + i
+
+                def both_spaces(extra="", rule_test=rule_test):
+                    return "=" + "+".join(f'COUNTIFS({sp},"{s}",{br},{rule_test}{extra})' for s in ("E1", "E2"))
+
+                E.put(rr, 1, label, bold=True)
+                E.put(rr, 4, both_spaces(), "f", "0")
+                ref[("s8rules", i, "yes")] = E.put(rr, 5, both_spaces(f',{q1g},"yes"'), "f", "0")
+                ref[("s8rules", i, "no")] = E.put(rr, 6, both_spaces(f',{q1g},"no"'), "f", "0")
+                E.put(rr, 7, both_spaces(f',{q1g},""'), "f", "0")
+            misses = [row for row in s8 if row["space"] in ("E1", "E2") and not row["broken_rules"]
+                      and row["q1_agreed"] == "no"]
+            n_link = sum("remove the link" in m["counterfactual"] for m in misses)
+            n_frac = sum(fractional_count(m["counterfactual"]) for m in misses)
+            E.note(r + 4, f"The raters reject {len(misses)} items that break no rule ({', '.join(m['item'] for m in misses)}). "
+                          f"Removing the PR's only author link, which leaves a PR without an author: {n_link}. Setting a "
+                          f"count to a fraction: {n_frac}. S6's rules check neither. A removed link never counts as "
+                          "realisable. Fractional counts are measured below.")
+            nxt = r + 6
+
+        # S6's value grid can set a count to a fraction, and its rules do not catch it (found by the raters, S8)
+        frac = [(s, x) for s, x in combos if s in ("E1", "E2")]
+        if frac:
+            r = nxt
+            E.section(r, "Counts set to a fraction, which S6's rules miss")
+            E.header(r + 1, ["Edit space", "Search", "", "Found", "Set a count to a fraction", "Realisable, of all PRs",
+                             "Without fractional counts"])
+            drops = []
+            for i, (s, x) in enumerate(frac):
+                rr = r + 2 + i
+                part = [e for e in s6_edits if e["space"] == s and e["search"] == x]
+                real = [e for e in part if e["realisable"] == "1"]
+                kept = sum(not fractional_count(e["counterfactual"]) for e in real)
+                E.put(rr, 1, space_name[s], bold=True)
+                E.put(rr, 2, x)
+                E.put(rr, 4, len(part), "in", "0")
+                E.put(rr, 5, sum(fractional_count(e["counterfactual"]) for e in part), "in", "0")
+                E.put(rr, 6, len(real) / n_prs6, "in", F3)
+                ref[("s6frac", s, x)] = E.put(rr, 7, kept / n_prs6, "in", F3)
+                drops.append((len(real) - kept) / n_prs6)
+            E.note(r + 2 + len(frac), "S6 takes E1 and E2 values from training percentiles, which can fall between whole "
+                                      "numbers, such as 21.8 description words. Without those, the share of PRs with a "
+                                      f"realisable counterfactual falls by at most {max(drops) * 100:.0f} points, and no "
+                                      "finding changes. Computed in export_workbook.py from S6_Edits.")
     else:
         E.note(4, "No S6 results yet.")
 
@@ -1551,7 +1708,9 @@ def main() -> None:
     I = Sheet(ws["Interpretation"], [6, 14, 40, 52, 48, 46, 40])
     I.title("Stage 1 so far: findings, evidence and what they mean",
             "Evidence cells are live formulas over the other sheets. " +
-            ("Stage 1 covers RQ1, RQ2 and RQ3. RQ2's blind rating (S8) is still to come." if s6_rows else
+            (("Stage 1 covers RQ1, RQ2 and RQ3, with RQ2's blind rating (S8)" +
+              (f". The raters still settle {s8_open} differing answers." if s8_open else ".")
+              if s8 else "Stage 1 covers RQ1, RQ2 and RQ3. RQ2's blind rating (S8) is still to come.") if s6_rows else
              "RQ2 (counterfactuals) has not been run yet, so these findings cover RQ1 and RQ3."))
     I.header(4, ["ID", "Area", "Finding", "Evidence (live)", "What it means", "For the methodology", "Confidence and caveats"])
     pa, pb = ref[("pred", "A")], ref[("pred", "B")]
@@ -1813,6 +1972,10 @@ def main() -> None:
              "test files has no tests, or to change the author's history. A developer can do neither.",
              "Supports M3: counterfactuals must be made by editing the PR and rebuilding every input, never by setting "
              "single numbers or removing links.",
+             ev("Model A, one seed (42), 200 PRs. Where a greedy step had more changes than the budget left, it tried "
+                "a random part of them (28% of PRs in E1). Greedy finds more than random search in E1 and E2. Counts "
+                "set to a fraction pass S6's rules: without them, realisable for ", (ref[("s6frac", "E1", "greedy")], "0%"),
+                " of the PRs.") if ("s6frac", "E1", "greedy") in ref else
              "Model A, one seed (42), 200 PRs. Where a greedy step had more changes than the budget left, it tried a "
              "random part of them (28% of PRs in E1). Greedy finds more than random search in E1 and E2."),
             ("F17", "RQ2",
@@ -1828,6 +1991,12 @@ def main() -> None:
              "consistent is mostly wording, such as fewer technical keywords, which moves the score but not the risk.",
              "Supports M3, and treating wording as cosmetic (F5): a flag that clears on wording alone is fragile, and "
              "wording is never an explanation.",
+             ev("Counts set to a fraction, such as 21.8 description words, pass S6's rules: without them, realisable "
+                "for ", (ref[("s6frac", "E2", "greedy")], "0%"), " of the PRs (random search ",
+                (ref[("s6frac", "E2", "random")], "0%"), "). " +
+                ("The blind rating agrees with the rule check on realism (F19)." if s8 else
+                 "The blind rating (S8) judges realism and actionability by hand."))
+             if ("s6frac", "E2", "greedy") in ref and ("s6frac", "E2", "random") in ref else
              "The blind rating (S8) judges realism and actionability by hand."),
             ("F18", "RQ2",
              "Real smaller PRs clear the flag for most PRs, but mostly by moving the tests into a PR of their own. That "
@@ -1844,6 +2013,47 @@ def main() -> None:
              "judging explanations against the damage (M4) rather than taking a flip as proof.",
              "Model A, one seed. The flip is size-driven in a minority only, so the test inputs matter beyond churn."),
         ]
+    s8_done = rq2_done and bool(s8) and ("s8", 0, "kappa") in ref
+    if s8_done:
+        share = lambda s, q: ref[("s8share", s, q)]  # noqa: E731
+        q3 = {"A": sum(row["q3_a"] == "yes" for row in s8), "B": sum(row["q3_b"] == "yes" for row in s8)}
+        hi_r, lo_r = sorted(q3, key=lambda k: -q3[k])
+        k2 = cohen_kappa_score([row["q2_a"] for row in s8], [row["q2_b"] for row in s8])
+        never = [k for k in q3 if q3[k] == 0]
+        differ = [(row, q) for row in s8 for q in (1, 2, 3) if row[f"q{q}_a"] != row[f"q{q}_b"]]
+        e3 = [row for row in s8 if row["space"] == "E3"]
+        e3_n, e3_no = len(e3), sum(row["q2_agreed"] == "no" for row in e3)
+        findings.append(
+            ("F19", "RQ2",
+             "Two raters agree almost perfectly on which counterfactuals could be real pull requests: almost none in "
+             "E1, about a third in E2 and all in E3, as S6's rule check said. No counterfactual was judged by both "
+             "raters to say something about the code.",
+             ev("Question 1, could a real PR look like this: Cohen's kappa ", (ref[("s8", 0, "kappa")], "0.00"),
+                ", agreement ", (ref[("s8", 0, "agree")], "0%"), ". Yes in E1 ", span(share("E1", 0)), ", E2 ",
+                span(share("E2", 0)), ", E3 ", span(share("E3", 0)), ". Items that break an S6 rule judged a real "
+                "PR: ", (ref[("s8rules", 0, "yes")], "0"), ". Question 3, about the code, Yes by both raters: ",
+                (ref[("s8", 2, "both")], "0"), " of 60. Question 2, could the author make it: kappa ",
+                (ref[("s8", 1, "kappa")], "0.00"), ", Yes in E1 ", span(share("E1", 1)), ", E2 ",
+                span(share("E2", 1)), ", E3 ", span(share("E3", 1)), "."),
+             "Human judgement confirms the rule check behind F16 and F17, and finds two gaps in it: a count set to a "
+             "fraction, and a PR left without an author. " +
+             (f"Even real smaller PRs do not explain the code: after discussion the raters agreed that moving a file "
+              f"says nothing about what the code does. And {e3_no} of the {e3_n} real smaller PRs could not be made "
+              "after all, because one part would not build or pass its tests on its own." if not s8_open else
+              f"Even real smaller PRs do not explain the code: rater {hi_r} said Yes for {q3[hi_r]} that move a "
+              f"production file, rater {lo_r} for {q3[lo_r] or 'none'}. Whether the author could make a change "
+              "depends on how that question is read, so its shares stay wide until the raters settle their "
+              "differences."),
+             "Supports M3: realism has to come from the edit space, as in E3, and S6's rule check stands in well for "
+             "a human judge of realism. Supports M1: a counterfactual can explain the code only if the model sees "
+             "the code.",
+             "60 items, two raters from the team. Each item was blind to the search and to whether the flag was "
+             "correct, but rater A had seen the S6 summary before rating, which the design ruled out. Question 2 was "
+             f"read in two ways (kappa {k2:.2f})" +
+             (f", and the raters settled their {len(differ)} differing answers together, "
+              f"{sum(row[f'q{q}_agreed'] == 'no' for row, q in differ)} of them as No." if not s8_open else ".") +
+             (f" Question 3's kappa is 0 only because rater {never[0]} never said Yes." if never else ""))
+        )
 
     finding_row, finding_text = {}, {}
     for i, row in enumerate(findings):
@@ -1873,10 +2083,11 @@ def main() -> None:
         ("M3", "Counterfactuals made by editing the source, within actionable rules",
          "Unrestricted counterfactuals mostly break rules every real PR obeys (F16), consistent changes to single "
          "numbers mostly reword the PR (F17), and real smaller PRs clear flags mostly by moving the tests out (F18). "
-         "The blind rating (S8) is still to come." if rq2_done else
+         + ("Two blind raters agree that almost no E1 or E2 counterfactual could be a real PR, and that none says "
+            "what the code does (F19)." if s8_done else "The blind rating (S8) is still to come.") if rq2_done else
          "Not tested yet. RQ2 needs S6 and S8. S4, which rebuilds the smaller real PRs that edit space E3 tries, is "
          "done.",
-         "Supported, blind rating to come" if rq2_done else "Open"),
+         ("Supported" if s8_done else "Supported, blind rating to come") if rq2_done else "Open"),
         ("M4", "Judge explanations against the damage a later fix changed",
          ev("The answer key covers ", (ref["coverage"], "0.0%"), " of buggy PRs and separates the rankers clearly (F13)."),
          "Supported"),
@@ -1928,6 +2139,21 @@ def main() -> None:
         s7_note = ("GNNExplainer, largest file and random done, but over the stored file lists, which include files the "
                    "PR did not change (41% of the 319 PRs). To be rerun on each PR's real change, with file occlusion. "
                    "The counterfactual file needs S6")
+    if s8:
+        kap = []
+        for q in (1, 2, 3):
+            x, y = [row[f"q{q}_a"] for row in s8], [row[f"q{q}_b"] for row in s8]
+            kap.append(f"{cohen_kappa_score(x, y):.2f}" if len(set(x + y)) > 1 else "n/a")
+        s8_status = "Partly done: rated, differences to settle" if s8_open else "Done"
+        s8_out = "study/results/S8_Rating_A.xlsx, S8_Rating_B.xlsx, S8_Disagreements.xlsx"
+        s8_note = (f"Rated by both raters. Cohen's kappa: question 1 {kap[0]}, question 2 {kap[1]}, question 3 "
+                   f"{kap[2]}. " + (f"{s8_open} differing answers to settle together in S8_Disagreements.xlsx, then "
+                                    "python study/s8_rating.py score" if s8_open else "Every difference settled"))
+    elif (OUTPUTS / "s8" / "key.csv").is_file():
+        s8_status, s8_out = "Ready to rate", "study/results/S8_Rating_A.xlsx, S8_Rating_B.xlsx"
+        s8_note = "Two raters, each alone, before they look at the RQ2 results. Then python study/s8_rating.py score"
+    else:
+        s8_status, s8_out, s8_note = "Not started", "", "Needs S6"
     steps = [
         ("S0", "Freeze the Kafka split, check author-history timing", "Done", "study/splits, study/data", "Run 19 October 2026"),
         ("S1", "Build graphs and retrain the inherited model, A and B, 5 seeds", "Done", "study/outputs/gnn",
@@ -1940,11 +2166,7 @@ def main() -> None:
         ("S5", "Context swap and node-type occlusion", "Done for A and B", "study/outputs/s5", ""),
         ("S6", "RQ2 searches in three edit spaces", s6_status, "study/outputs/s6", s6_note),
         ("S7", "RQ3 file rankings", s7_status, "study/outputs/s7", s7_note),
-        ("S8", "Blind rating of counterfactuals",
-         "Ready to rate" if (OUTPUTS / "s8" / "key.csv").is_file() else "Not started",
-         "study/results/S8_Rating_A.xlsx, S8_Rating_B.xlsx" if (OUTPUTS / "s8" / "key.csv").is_file() else "",
-         "Two raters, each alone, before they look at the RQ2 results. Then python study/s8_rating.py score"
-         if (OUTPUTS / "s8" / "key.csv").is_file() else "Needs S6"),
+        ("S8", "Blind rating of counterfactuals", s8_status, s8_out, s8_note),
         ("RQ1", "Process as a whole: settings no_process and process_only (GNN A, XGBoost, logistic regression)",
          "Done (exploratory)" if has(("group", "A", "no_process")) else "Code ready, not run", "study/outputs/gnn/A, tabular",
          "Tests whether the models need any process input, not only the author's"),
@@ -1959,7 +2181,10 @@ def main() -> None:
         ("Extra", "Author history built from labels known at the time", "Not started", "",
          "Lower priority: F3 shows the models gain nothing from author history"),
         ("Extra", "Rerun with checkpoints chosen by validation ROC-AUC", "Optional", "", "F15 found no epoch effect"),
-        ("Report", "Stage 1 report", "After S8" if s6_status == s7_status == "Done" else "After S6, S7 and S8", "",
+        ("Report", "Stage 1 report",
+         "Next" if s6_status == s7_status == s8_status == "Done" else
+         "After S8" if s6_status == s7_status == "Done" else "After S6, S7 and S8", "",
+         "Every step it needs is done (S0 to S8)" if s6_status == s7_status == s8_status == "Done" else
          "Needs the blind rating of RQ2's counterfactuals (S8)" if s6_status == s7_status == "Done" else
          "Needs RQ2 (S6, S8) and RQ3's counterfactual file"),
     ]
@@ -2071,6 +2296,15 @@ def main() -> None:
                                     "construction). Size-driven: the flip disappears when the PR's churn, and in E1 and "
                                     "E2 also the commits' and files' line counts, are held at their original values.",
          "s6_rq2_search.judge"),
+        ("Blind rating (S8)", "Two team members answered three yes-or-no questions for 60 counterfactuals, 20 per edit "
+                              "space, each from a different PR, drawn at random from S6 and shuffled. They did not see "
+                              "which search made an item or whether the flag was correct. Agreement: Cohen's kappa per "
+                              "question, from the answers each gave alone, and the plain share of equal answers. The "
+                              "raters settle differences together, and the shares per edit space use the agreed answers.",
+         "s8_rating.py"),
+        ("Counts set to a fraction", "An E1 or E2 counterfactual that gives a count, such as description words or a "
+                                     "commit's lines changed, a value between whole numbers. S6's rules do not check it. "
+                                     "The blind rating found it.", "export_workbook.fractional_count"),
         ("Random expectation", "With d damaged files among n: hit@1 = d/n, hit@3 = 1 - C(n-d,3)/C(n,3), "
                                "MRR = sum over k of C(n-k,d-1)/C(n,d)/k.", "s7_rq3_rankers.random_expectation"),
         ("Lift", "hit@1 divided by the random hit@1 of the same PRs.", "RQ3_Files sheet"),

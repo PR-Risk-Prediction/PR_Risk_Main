@@ -377,6 +377,20 @@ $map.PSObject.Properties | ForEach-Object {
 
 Details, flags and the graph schema: [graph_building README](HeterogeneousGraphBuilding/graph_building/README.md).
 
+Graphs with `method` and `ast` nodes need a clone of the repository with the PR heads. Fetch them once, then
+add `--code-nodes` and `--repo-path` to the build:
+
+```powershell
+python tools\fetch_pr_refs.py --help          # the PR heads under refs/prrisk/pr/<n>
+python HeterogeneousGraphBuilding\graph_building\build_all_graphs.py `
+  --db-name prrisk_kafka --repo-owner apache --repo-name kafka `
+  --output-dir graphs\apache_kafka_code --code-nodes --repo-path repos\kafka_repo
+```
+
+A trained run on such graphs scores one PR of MongoDB with
+`HeterogeneousGraphBuilding\graph_training\score_pr.py`. The
+[S9 plan](docs/studies/S9_BUILD_PLAN.md) explains the graphs.
+
 ## Training
 
 ```powershell
@@ -460,8 +474,9 @@ The inherited pipeline is migrated, runnable and documented. Not yet started:
 
 - **PR-SZZ**, to sit alongside the existing blame-based SZZ so the two can be compared on the same
   corpus
-- **`method` and `ast` nodes** in graph building, with a per-type pooled readout
 - **The multi-label risk head** and its annotation loop
 - **The explanation component**
 
-Design for all four is in `docs/design/EXTENDING_THE_GNN.md` and `docs/design/EXPLAINABILITY.md`.
+Design for all of these is in `docs/design/EXTENDING_THE_GNN.md` and `docs/design/EXPLAINABILITY.md`.
+`method` and `ast` nodes in graph building, with a per-type pooled readout, are built
+([S9 plan](docs/studies/S9_BUILD_PLAN.md)). They are being evaluated on Kafka.

@@ -1,0 +1,748 @@
+{
+ "keys": [
+  "input_projs.pr.0.weight",
+  "input_projs.pr.0.bias",
+  "input_projs.pr.2.weight",
+  "input_projs.pr.2.bias",
+  "input_projs.commit.0.weight",
+  "input_projs.commit.0.bias",
+  "input_projs.commit.2.weight",
+  "input_projs.commit.2.bias",
+  "input_projs.file.0.weight",
+  "input_projs.file.0.bias",
+  "input_projs.file.2.weight",
+  "input_projs.file.2.bias",
+  "input_projs.author.0.weight",
+  "input_projs.author.0.bias",
+  "input_projs.author.2.weight",
+  "input_projs.author.2.bias",
+  "convs.0.convs.<file___modified_by___commit>.lin_l.weight",
+  "convs.0.convs.<file___modified_by___commit>.lin_l.bias",
+  "convs.0.convs.<file___modified_by___commit>.lin_r.weight",
+  "convs.0.convs.<commit___rev_modified_by___file>.lin_l.weight",
+  "convs.0.convs.<commit___rev_modified_by___file>.lin_l.bias",
+  "convs.0.convs.<commit___rev_modified_by___file>.lin_r.weight",
+  "convs.0.convs.<commit___belongs_to___pr>.lin_l.weight",
+  "convs.0.convs.<commit___belongs_to___pr>.lin_l.bias",
+  "convs.0.convs.<commit___belongs_to___pr>.lin_r.weight",
+  "convs.0.convs.<pr___rev_belongs_to___commit>.lin_l.weight",
+  "convs.0.convs.<pr___rev_belongs_to___commit>.lin_l.bias",
+  "convs.0.convs.<pr___rev_belongs_to___commit>.lin_r.weight",
+  "convs.0.convs.<author___authored___commit>.lin_l.weight",
+  "convs.0.convs.<author___authored___commit>.lin_l.bias",
+  "convs.0.convs.<author___authored___commit>.lin_r.weight",
+  "convs.0.convs.<commit___rev_authored___author>.lin_l.weight",
+  "convs.0.convs.<commit___rev_authored___author>.lin_l.bias",
+  "convs.0.convs.<commit___rev_authored___author>.lin_r.weight",
+  "convs.0.convs.<author___created___pr>.lin_l.weight",
+  "convs.0.convs.<author___created___pr>.lin_l.bias",
+  "convs.0.convs.<author___created___pr>.lin_r.weight",
+  "convs.0.convs.<pr___rev_created___author>.lin_l.weight",
+  "convs.0.convs.<pr___rev_created___author>.lin_l.bias",
+  "convs.0.convs.<pr___rev_created___author>.lin_r.weight",
+  "convs.0.convs.<file___relates_to___file>.lin_l.weight",
+  "convs.0.convs.<file___relates_to___file>.lin_l.bias",
+  "convs.0.convs.<file___relates_to___file>.lin_r.weight",
+  "convs.0.convs.<pr___similar_to___pr>.lin_l.weight",
+  "convs.0.convs.<pr___similar_to___pr>.lin_l.bias",
+  "convs.0.convs.<pr___similar_to___pr>.lin_r.weight",
+  "convs.1.convs.<file___modified_by___commit>.lin_l.weight",
+  "convs.1.convs.<file___modified_by___commit>.lin_l.bias",
+  "convs.1.convs.<file___modified_by___commit>.lin_r.weight",
+  "convs.1.convs.<commit___rev_modified_by___file>.lin_l.weight",
+  "convs.1.convs.<commit___rev_modified_by___file>.lin_l.bias",
+  "convs.1.convs.<commit___rev_modified_by___file>.lin_r.weight",
+  "convs.1.convs.<commit___belongs_to___pr>.lin_l.weight",
+  "convs.1.convs.<commit___belongs_to___pr>.lin_l.bias",
+  "convs.1.convs.<commit___belongs_to___pr>.lin_r.weight",
+  "convs.1.convs.<pr___rev_belongs_to___commit>.lin_l.weight",
+  "convs.1.convs.<pr___rev_belongs_to___commit>.lin_l.bias",
+  "convs.1.convs.<pr___rev_belongs_to___commit>.lin_r.weight",
+  "convs.1.convs.<author___authored___commit>.lin_l.weight",
+  "convs.1.convs.<author___authored___commit>.lin_l.bias",
+  "convs.1.convs.<author___authored___commit>.lin_r.weight",
+  "convs.1.convs.<commit___rev_authored___author>.lin_l.weight",
+  "convs.1.convs.<commit___rev_authored___author>.lin_l.bias",
+  "convs.1.convs.<commit___rev_authored___author>.lin_r.weight",
+  "convs.1.convs.<author___created___pr>.lin_l.weight",
+  "convs.1.convs.<author___created___pr>.lin_l.bias",
+  "convs.1.convs.<author___created___pr>.lin_r.weight",
+  "convs.1.convs.<pr___rev_created___author>.lin_l.weight",
+  "convs.1.convs.<pr___rev_created___author>.lin_l.bias",
+  "convs.1.convs.<pr___rev_created___author>.lin_r.weight",
+  "convs.1.convs.<file___relates_to___file>.lin_l.weight",
+  "convs.1.convs.<file___relates_to___file>.lin_l.bias",
+  "convs.1.convs.<file___relates_to___file>.lin_r.weight",
+  "convs.1.convs.<pr___similar_to___pr>.lin_l.weight",
+  "convs.1.convs.<pr___similar_to___pr>.lin_l.bias",
+  "convs.1.convs.<pr___similar_to___pr>.lin_r.weight",
+  "classifier.0.weight",
+  "classifier.0.bias",
+  "classifier.3.weight",
+  "classifier.3.bias",
+  "classifier.6.weight",
+  "classifier.6.bias",
+  "classifier.9.weight",
+  "classifier.9.bias"
+ ],
+ "logits": [
+  [
+   -0.150107,
+   0.117356
+  ],
+  [
+   -0.142336,
+   0.115793
+  ],
+  [
+   -0.150774,
+   0.117033
+  ],
+  [
+   -0.149187,
+   0.116653
+  ]
+ ],
+ "params": {
+  "classifier.0.bias": [
+   [
+    128
+   ],
+   0.61628,
+   0.052135
+  ],
+  "classifier.0.weight": [
+   [
+    128,
+    128
+   ],
+   0.269012,
+   0.032766
+  ],
+  "classifier.3.bias": [
+   [
+    64
+   ],
+   -0.819397,
+   0.050653
+  ],
+  "classifier.3.weight": [
+   [
+    64,
+    128
+   ],
+   -5.649739,
+   -0.01011
+  ],
+  "classifier.6.bias": [
+   [
+    32
+   ],
+   -0.60884,
+   -0.093261
+  ],
+  "classifier.6.weight": [
+   [
+    32,
+    64
+   ],
+   -5.519545,
+   -0.114578
+  ],
+  "classifier.9.bias": [
+   [
+    2
+   ],
+   -0.043966,
+   -0.149329
+  ],
+  "classifier.9.weight": [
+   [
+    2,
+    32
+   ],
+   1.582634,
+   0.031684
+  ],
+  "convs.0.convs.<author___authored___commit>.lin_l.bias": [
+   [
+    128
+   ],
+   0.032454,
+   0.066064
+  ],
+  "convs.0.convs.<author___authored___commit>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -7.39555,
+   0.002362
+  ],
+  "convs.0.convs.<author___authored___commit>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   -7.694542,
+   -0.050156
+  ],
+  "convs.0.convs.<author___created___pr>.lin_l.bias": [
+   [
+    128
+   ],
+   0.3042,
+   -0.053373
+  ],
+  "convs.0.convs.<author___created___pr>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -6.482215,
+   0.004328
+  ],
+  "convs.0.convs.<author___created___pr>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   2.566541,
+   0.061601
+  ],
+  "convs.0.convs.<commit___belongs_to___pr>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.558523,
+   -0.031801
+  ],
+  "convs.0.convs.<commit___belongs_to___pr>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   0.65098,
+   0.006413
+  ],
+  "convs.0.convs.<commit___belongs_to___pr>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   0.897206,
+   -0.085707
+  ],
+  "convs.0.convs.<commit___rev_authored___author>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.257276,
+   -0.083993
+  ],
+  "convs.0.convs.<commit___rev_authored___author>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -8.397678,
+   0.042942
+  ],
+  "convs.0.convs.<commit___rev_authored___author>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   9.687827,
+   -0.032995
+  ],
+  "convs.0.convs.<commit___rev_modified_by___file>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.245773,
+   0.038825
+  ],
+  "convs.0.convs.<commit___rev_modified_by___file>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   0.842071,
+   0.066726
+  ],
+  "convs.0.convs.<commit___rev_modified_by___file>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   -10.86135,
+   -0.034675
+  ],
+  "convs.0.convs.<file___modified_by___commit>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.846695,
+   -0.001295
+  ],
+  "convs.0.convs.<file___modified_by___commit>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   7.488926,
+   0.084911
+  ],
+  "convs.0.convs.<file___modified_by___commit>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   5.450559,
+   -0.069695
+  ],
+  "convs.0.convs.<file___relates_to___file>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.031003,
+   0.037717
+  ],
+  "convs.0.convs.<file___relates_to___file>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   1.113022,
+   -0.071832
+  ],
+  "convs.0.convs.<file___relates_to___file>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   2.210215,
+   0.052235
+  ],
+  "convs.0.convs.<pr___rev_belongs_to___commit>.lin_l.bias": [
+   [
+    128
+   ],
+   0.163577,
+   -0.07342
+  ],
+  "convs.0.convs.<pr___rev_belongs_to___commit>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -5.934821,
+   0.08043
+  ],
+  "convs.0.convs.<pr___rev_belongs_to___commit>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   -10.038408,
+   0.016617
+  ],
+  "convs.0.convs.<pr___rev_created___author>.lin_l.bias": [
+   [
+    128
+   ],
+   1.262311,
+   0.033672
+  ],
+  "convs.0.convs.<pr___rev_created___author>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   1.673113,
+   -0.026552
+  ],
+  "convs.0.convs.<pr___rev_created___author>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   12.707115,
+   -0.08531
+  ],
+  "convs.0.convs.<pr___similar_to___pr>.lin_l.bias": [
+   [
+    128
+   ],
+   0.074474,
+   -1.4e-05
+  ],
+  "convs.0.convs.<pr___similar_to___pr>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -3.569051,
+   -0.012026
+  ],
+  "convs.0.convs.<pr___similar_to___pr>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   0.592061,
+   -0.069366
+  ],
+  "convs.1.convs.<author___authored___commit>.lin_l.bias": [
+   [
+    128
+   ],
+   0.070385,
+   -0.036631
+  ],
+  "convs.1.convs.<author___authored___commit>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -6.086238,
+   -0.033143
+  ],
+  "convs.1.convs.<author___authored___commit>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   8.344573,
+   0.087189
+  ],
+  "convs.1.convs.<author___created___pr>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.599299,
+   0.040812
+  ],
+  "convs.1.convs.<author___created___pr>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -13.806039,
+   0.005303
+  ],
+  "convs.1.convs.<author___created___pr>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   -5.372717,
+   -0.012353
+  ],
+  "convs.1.convs.<commit___belongs_to___pr>.lin_l.bias": [
+   [
+    128
+   ],
+   0.470807,
+   0.069631
+  ],
+  "convs.1.convs.<commit___belongs_to___pr>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   5.633154,
+   0.027664
+  ],
+  "convs.1.convs.<commit___belongs_to___pr>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   3.519026,
+   0.0129
+  ],
+  "convs.1.convs.<commit___rev_authored___author>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.252919,
+   -0.055229
+  ],
+  "convs.1.convs.<commit___rev_authored___author>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   7.405841,
+   0.069363
+  ],
+  "convs.1.convs.<commit___rev_authored___author>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   2.971163,
+   0.079618
+  ],
+  "convs.1.convs.<commit___rev_modified_by___file>.lin_l.bias": [
+   [
+    128
+   ],
+   0.781614,
+   0.079297
+  ],
+  "convs.1.convs.<commit___rev_modified_by___file>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   -0.870797,
+   -0.031938
+  ],
+  "convs.1.convs.<commit___rev_modified_by___file>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   -0.544205,
+   -0.015292
+  ],
+  "convs.1.convs.<file___modified_by___commit>.lin_l.bias": [
+   [
+    128
+   ],
+   0.523996,
+   0.068949
+  ],
+  "convs.1.convs.<file___modified_by___commit>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   7.920199,
+   -0.012821
+  ],
+  "convs.1.convs.<file___modified_by___commit>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   7.393327,
+   -0.034953
+  ],
+  "convs.1.convs.<file___relates_to___file>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.092036,
+   0.022215
+  ],
+  "convs.1.convs.<file___relates_to___file>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   7.636743,
+   0.05331
+  ],
+  "convs.1.convs.<file___relates_to___file>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   2.730541,
+   -0.070973
+  ],
+  "convs.1.convs.<pr___rev_belongs_to___commit>.lin_l.bias": [
+   [
+    128
+   ],
+   0.808011,
+   0.03577
+  ],
+  "convs.1.convs.<pr___rev_belongs_to___commit>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   5.199515,
+   0.036452
+  ],
+  "convs.1.convs.<pr___rev_belongs_to___commit>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   2.345179,
+   0.035548
+  ],
+  "convs.1.convs.<pr___rev_created___author>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.006179,
+   -0.063486
+  ],
+  "convs.1.convs.<pr___rev_created___author>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   13.679115,
+   -0.018326
+  ],
+  "convs.1.convs.<pr___rev_created___author>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   10.741221,
+   0.011055
+  ],
+  "convs.1.convs.<pr___similar_to___pr>.lin_l.bias": [
+   [
+    128
+   ],
+   -0.651529,
+   0.05767
+  ],
+  "convs.1.convs.<pr___similar_to___pr>.lin_l.weight": [
+   [
+    128,
+    128
+   ],
+   12.154496,
+   0.027599
+  ],
+  "convs.1.convs.<pr___similar_to___pr>.lin_r.weight": [
+   [
+    128,
+    128
+   ],
+   -6.614822,
+   0.022605
+  ],
+  "input_projs.author.0.bias": [
+   [
+    128
+   ],
+   -1.450209,
+   -0.290855
+  ],
+  "input_projs.author.0.weight": [
+   [
+    128,
+    8
+   ],
+   -2.002937,
+   -0.268485
+  ],
+  "input_projs.author.2.bias": [
+   [
+    128
+   ],
+   -0.044801,
+   -0.075245
+  ],
+  "input_projs.author.2.weight": [
+   [
+    128,
+    128
+   ],
+   6.104317,
+   -0.011942
+  ],
+  "input_projs.commit.0.bias": [
+   [
+    128
+   ],
+   -2.382146,
+   -0.103352
+  ],
+  "input_projs.commit.0.weight": [
+   [
+    128,
+    10
+   ],
+   -0.54333,
+   0.235814
+  ],
+  "input_projs.commit.2.bias": [
+   [
+    128
+   ],
+   -0.26626,
+   0.049438
+  ],
+  "input_projs.commit.2.weight": [
+   [
+    128,
+    128
+   ],
+   2.723382,
+   -0.058289
+  ],
+  "input_projs.file.0.bias": [
+   [
+    128
+   ],
+   -0.902189,
+   -0.155016
+  ],
+  "input_projs.file.0.weight": [
+   [
+    128,
+    10
+   ],
+   4.034663,
+   0.239347
+  ],
+  "input_projs.file.2.bias": [
+   [
+    128
+   ],
+   -0.096661,
+   0.014151
+  ],
+  "input_projs.file.2.weight": [
+   [
+    128,
+    128
+   ],
+   2.450508,
+   -0.08579
+  ],
+  "input_projs.pr.0.bias": [
+   [
+    128
+   ],
+   -0.450069,
+   0.080909
+  ],
+  "input_projs.pr.0.weight": [
+   [
+    128,
+    13
+   ],
+   3.810966,
+   -0.261275
+  ],
+  "input_projs.pr.2.bias": [
+   [
+    128
+   ],
+   -0.737474,
+   -0.025083
+  ],
+  "input_projs.pr.2.weight": [
+   [
+    128,
+    128
+   ],
+   4.363831,
+   0.034046
+  ]
+ }
+}

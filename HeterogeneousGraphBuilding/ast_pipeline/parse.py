@@ -286,10 +286,15 @@ class JavaParser:
         self,
         vocabulary: Optional[KindVocabulary] = None,
         error_budget: float = DEFAULT_ERROR_BUDGET,
+        strict: bool = False,
     ):
         self.language = Language(tree_sitter_java.language())
         self._parser = Parser(self.language)
-        self.vocabulary = vocabulary or load_default_vocabulary(self.language)
+        self.vocabulary = vocabulary or load_default_vocabulary(self.language, strict=strict)
+        if strict and vocabulary is not None:
+            problems = check_vocabulary(vocabulary, self.language)
+            if problems:
+                raise VocabularyMismatch("; ".join(problems))
         self.error_budget = error_budget
 
     def parse(self, source: Optional[bytes], path: str = "") -> Optional[ParsedFile]:
@@ -390,14 +395,26 @@ def _parameter_types(node: Node, source: bytes) -> str:
         return " ".join(source[n.start_byte : n.end_byte].decode("utf-8", "replace").split())
 
     types: List[str] = []
+    for child, kind in _parameter_types_with_owner(params):
+        if child.type == "formal_parameter":
+            dims = child.child_by_field_name("dimensions")
+            types.append(text(kind) + (text(dims) if dims is not None else ""))
+        else:
+            types.append(text(kind) + "...")
+    return ", ".join(types)
+
+
+def _parameter_types_with_owner(params: Optional[Node]) -> List[Tuple[Node, Node]]:
+    """(parameter, its type node) for each formal or varargs parameter, in order."""
+    out: List[Tuple[Node, Node]] = []
+    if params is None:
+        return out
     for child in params.children:
         if child.type == "formal_parameter":
             kind = child.child_by_field_name("type")
-            if kind is None:
-                continue
-            dims = child.child_by_field_name("dimensions")
-            types.append(text(kind) + (text(dims) if dims is not None else ""))
         elif child.type == "spread_parameter":
+            # varargs has no `type` field: its type is the first named child that is
+            # neither the modifiers nor the declarator
             kind = next(
                 (
                     c for c in child.children
@@ -405,9 +422,16 @@ def _parameter_types(node: Node, source: bytes) -> str:
                 ),
                 None,
             )
-            if kind is not None:
-                types.append(text(kind) + "...")
-    return ", ".join(types)
+        else:
+            continue
+        if kind is not None:
+            out.append((child, kind))
+    return out
+
+
+def parameter_type_nodes(params: Optional[Node]) -> List[Node]:
+    """The type node of each parameter in a `parameters` node, varargs included."""
+    return [kind for _, kind in _parameter_types_with_owner(params)]
 
 
 def _enclosing_type_name(node: Node, source: bytes) -> Optional[str]:
@@ -508,23 +532,47 @@ def build_default_vocabulary() -> KindVocabulary:
     return KindVocabulary.from_language(Language(tree_sitter_java.language()))
 
 
-def load_default_vocabulary(language: Optional[Language] = None) -> KindVocabulary:
+class VocabularyMismatch(RuntimeError):
+    """The committed kind vocabulary does not match the installed grammar."""
+
+
+def check_vocabulary(vocab: KindVocabulary, language: Language) -> List[str]:
+    """
+    Problems between the committed vocabulary and the installed grammar, as readable sentences.
+
+    Two things are checked: the grammar's ABI version, and kinds the grammar has that the
+    vocabulary lacks (those would all map to the unknown id).
+    """
+    problems: List[str] = []
+    if vocab.abi_version and language.abi_version != vocab.abi_version:
+        problems.append(
+            f"the installed grammar has ABI {language.abi_version}, the vocabulary was made "
+            f"from ABI {vocab.abi_version}"
+        )
+    missing = vocab.missing_from(language)
+    if missing:
+        problems.append(
+            f"{len(missing)} node kind(s) in the installed grammar are not in "
+            f"{os.path.basename(DEFAULT_VOCABULARY_PATH)}: {', '.join(missing[:10])}"
+        )
+    return problems
+
+
+def load_default_vocabulary(language: Optional[Language] = None, strict: bool = False) -> KindVocabulary:
     """
     The committed vocabulary, checked against the installed grammar.
 
-    Kinds the grammar has but the file lacks are logged once. They get id 0
-    until the file is extended; existing ids never move.
+    Without ``strict``, a mismatch is logged once: new kinds get id 0 until the file is
+    extended, and existing ids never move. With ``strict``, which graph builds use, a mismatch
+    raises VocabularyMismatch, because a stored graph's kind ids must mean what the vocabulary
+    digest recorded with it says.
     """
     vocab = KindVocabulary.load(DEFAULT_VOCABULARY_PATH)
     if language is not None:
-        missing = vocab.missing_from(language)
-        if missing:
-            logger.warning(
-                "%d node kind(s) in the installed grammar are not in %s and will "
-                "map to the unknown id: %s. Extend the file with "
-                "KindVocabulary.extended() if they should be learned.",
-                len(missing),
-                os.path.basename(DEFAULT_VOCABULARY_PATH),
-                ", ".join(missing[:10]),
-            )
+        problems = check_vocabulary(vocab, language)
+        if problems and strict:
+            raise VocabularyMismatch("; ".join(problems) + ". Extend the file with "
+                                     "KindVocabulary.extended() and rebuild, or install the pinned grammar.")
+        for problem in problems:
+            logger.warning("Kind vocabulary: %s.", problem)
     return vocab
