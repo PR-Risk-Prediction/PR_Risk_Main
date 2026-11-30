@@ -1,0 +1,55 @@
+{
+  "test_name": "pr-risk-taxonomy-bertopic-pilot-test",
+  "dataset_version": "prrt-20261125-v0.2.0",
+  "selection": "100 unique episodes referenced by pilot_review.csv",
+  "random_seed": 42,
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "embedding_batch_size": 32,
+  "embedding_fallback": "tfidf_svd",
+  "tfidf_max_features": 5000,
+  "tfidf_svd_components": 50,
+  "umap": {
+    "n_neighbors": 10,
+    "n_components": 5,
+    "min_dist": 0.0,
+    "metric": "cosine"
+  },
+  "hdbscan": {
+    "min_cluster_size": 5,
+    "min_samples": 2,
+    "metric": "euclidean",
+    "cluster_selection_method": "eom"
+  },
+  "vectorizer": {
+    "stop_words": "english",
+    "ngram_range": [1, 2],
+    "min_df": 2,
+    "domain_stop_words": [
+      "apache",
+      "codejava",
+      "description",
+      "flink",
+      "github",
+      "hadoop",
+      "hbase",
+      "hibernate",
+      "http",
+      "https",
+      "info",
+      "issue",
+      "jira",
+      "noformat",
+      "pr",
+      "pull",
+      "title",
+      "url",
+      "wildfly",
+      "www"
+    ],
+    "bm25_weighting": true,
+    "reduce_frequent_words": true
+  },
+  "top_terms_per_topic": 15,
+  "provisional_warning": "Engineering test only. Input Jira-PR links are pending human review; outputs are not a final risk taxonomy."
+}
+

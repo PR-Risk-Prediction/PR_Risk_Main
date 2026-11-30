@@ -1,0 +1,22 @@
+{
+  "dataset_version": "prrt-20261125-v0.2.0",
+  "reviewed_dataset_version": "prrt-20261125-v1.0.0",
+  "schema_version": "1.0.0",
+  "snapshot_date": "2026-11-25",
+  "sampling_seed": "prrt-20261125-seed-01",
+  "minimum_meaningful_text_characters": 80,
+  "pilot_size": 100,
+  "split_ratios": {
+    "discovery": 0.7,
+    "development": 0.15,
+    "held_out_evaluation": 0.15
+  },
+  "defect_issue_types": [
+    "bug",
+    "defect",
+    "regression"
+  ],
+  "link_rule_version": "link-rules-1.0.0",
+  "cleaning_policy_version": "text-cleaning-1.0.0",
+  "split_rule_version": "grouped-hash-split-1.0.0"
+}

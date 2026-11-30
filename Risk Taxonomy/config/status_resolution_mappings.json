@@ -1,0 +1,18 @@
+{
+  "status": {
+    "policy": "Only closed or resolved defect records with a project-accepted fixed resolution and a resolved timestamp can enter provisional episodes. Other detected relationships remain in the link table and exclusion log.",
+    "project_mappings": {
+      "BEAM": {"accepted_statuses": ["Closed", "Resolved", "Done"], "accepted_resolutions": ["Fixed", "Done", "Resolved", "Implemented"], "require_resolved_at": true},
+      "CAMEL": {"accepted_statuses": ["Closed", "Resolved", "Done"], "accepted_resolutions": ["Fixed", "Done", "Resolved", "Implemented"], "require_resolved_at": true},
+      "FLINK": {"accepted_statuses": ["Closed", "Resolved", "Done"], "accepted_resolutions": ["Fixed", "Done", "Resolved", "Implemented"], "require_resolved_at": true},
+      "HADOOP": {"accepted_statuses": ["Closed", "Resolved", "Done"], "accepted_resolutions": ["Fixed", "Done", "Resolved", "Implemented"], "require_resolved_at": true},
+      "HBASE": {"accepted_statuses": ["Closed", "Resolved", "Done"], "accepted_resolutions": ["Fixed", "Done", "Resolved", "Implemented"], "require_resolved_at": true},
+      "KAFKA": {"accepted_statuses": ["Closed", "Resolved", "Done"], "accepted_resolutions": ["Fixed", "Done", "Resolved", "Implemented"], "require_resolved_at": true}
+    }
+  },
+  "resolution": {
+    "fixed_values": ["fixed", "done", "resolved", "implemented"],
+    "excluded_values": ["duplicate", "invalid", "not a bug", "not a problem", "cannot reproduce", "won't fix", "wontfix", "won't do", "abandoned", "later", "incomplete", "rejected", "out of date", "obsolete", "can't do", "workaround", "works for me", "auto closed"],
+    "policy": "The explicit project mappings above control episode eligibility. These values must be revisited if a source workflow changes."
+  }
+}

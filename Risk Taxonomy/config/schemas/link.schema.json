@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/pr-risk-taxonomy/link.schema.json",
+  "title": "Jira to pull-request candidate link",
+  "type": "object",
+  "required": ["link_id", "dataset_version", "jira_key", "repository", "pr_number", "relationship", "evidence", "link_review_status"],
+  "properties": {
+    "link_id": {"type": "string", "minLength": 8},
+    "dataset_version": {"type": "string"},
+    "jira_key": {"type": "string"},
+    "repository": {"type": "string"},
+    "pr_number": {"type": "integer"},
+    "pr_merged_at": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"},
+    "relationship": {"enum": ["fixes", "references", "backport", "candidate_introduces"]},
+    "evidence": {"type": "array", "minItems": 1},
+    "link_review_status": {"enum": ["pending", "accepted", "rejected", "not_applicable"]}
+  },
+  "additionalProperties": true
+}

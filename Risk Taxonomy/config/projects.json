@@ -1,0 +1,70 @@
+{
+  "projects": [
+    {
+      "project": "beam",
+      "project_key": "BEAM",
+      "repository": "apache/beam",
+      "jira_tenant": "https://issues.apache.org/jira",
+      "configured_database": "prrisk_beam",
+      "actual_database": "prrisk_beam",
+      "issues_collection": "Issues_BEAM",
+      "prs_collection": "PRs_apache_beam",
+      "szz_collection": "SZZ_BEAM"
+    },
+    {
+      "project": "camel",
+      "project_key": "CAMEL",
+      "repository": "apache/camel",
+      "jira_tenant": "https://issues.apache.org/jira",
+      "configured_database": "prrisk_camel",
+      "actual_database": "prrisk_camel",
+      "issues_collection": "Issues_CAMEL",
+      "prs_collection": "PRs_apache_camel",
+      "szz_collection": "SZZ_CAMEL"
+    },
+    {
+      "project": "flink",
+      "project_key": "FLINK",
+      "repository": "apache/flink",
+      "jira_tenant": "https://issues.apache.org/jira",
+      "configured_database": "prrisk_flink",
+      "actual_database": "prrisk_flink",
+      "issues_collection": "Issues_FLINK",
+      "prs_collection": "PRs_apache_flink",
+      "szz_collection": "SZZ_FLINK"
+    },
+    {
+      "project": "hadoop",
+      "project_key": "HADOOP",
+      "repository": "apache/hadoop",
+      "jira_tenant": "https://issues.apache.org/jira",
+      "configured_database": "prrisk_hadoop",
+      "actual_database": "prrisk_hadoop",
+      "issues_collection": "Issues_HADOOP",
+      "prs_collection": "PRs_apache_hadoop",
+      "szz_collection": "SZZ_HADOOP"
+    },
+    {
+      "project": "hbase",
+      "project_key": "HBASE",
+      "repository": "apache/hbase",
+      "jira_tenant": "https://issues.apache.org/jira",
+      "configured_database": "prrisk_hbase",
+      "actual_database": "prrisk_hbase",
+      "issues_collection": "Issues_HBASE",
+      "prs_collection": "PRs_apache_hbase",
+      "szz_collection": "SZZ_HBASE"
+    },
+    {
+      "project": "kafka",
+      "project_key": "KAFKA",
+      "repository": "apache/kafka",
+      "jira_tenant": "https://issues.apache.org/jira",
+      "configured_database": "prrisk_kafka",
+      "actual_database": "prrisk_kafka",
+      "issues_collection": "Issues_KAFKA",
+      "prs_collection": "PRs_apache_kafka",
+      "szz_collection": "SZZ_KAFKA"
+    }
+  ]
+}
