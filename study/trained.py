@@ -39,9 +39,15 @@ def graph_dir_of(run_dir: Path, override: Path | None = None) -> Path:
     return Path(override) if override else Path(json.loads((Path(run_dir) / "run.json").read_text())["args"]["graph_dir"])
 
 
-def load_graphs(graph_dir: Path, prs: set | None = None) -> Dict[int, object]:
+def load_graphs(graph_dir: Path, prs: set | None = None, *, expected_build: dict | None = None) -> Dict[int, object]:
     """PR number -> HeteroData, through the same loader as training (graphs without files are dropped)."""
     dataset = PRGraphDataset(graph_dir=str(graph_dir))
+    if expected_build is not None:
+        if dataset.graph_version != "6.0-code-nodes" or not dataset.build_info:
+            raise ValueError("The requested run needs version 6 graphs, not a legacy or empty folder.")
+        for key in ("schema_digest", "pipeline_digest", "config_digest", "versions_digest"):
+            if not expected_build.get(key) or dataset.build_info.get(key) != expected_build[key]:
+                raise ValueError(f"Graph build {key} does not match the trained run.")
     graphs = {}
     for g in dataset.graphs:
         n = int(g.pr_number)

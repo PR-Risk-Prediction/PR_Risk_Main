@@ -105,6 +105,14 @@ class Reach(unittest.TestCase):
     def test_the_pr_readout_at_two_layers_sees_no_code_node(self):
         self.assertEqual(self.gradients(readout="pr_only", num_layers=2), {"method": 0.0, "ast": 0.0})
 
+    def test_the_pr_readout_reaches_method_at_three_layers_and_ast_at_four(self):
+        three = self.gradients(readout="pr_only", num_layers=3)
+        self.assertGreater(three["method"], 0.0)
+        self.assertEqual(three["ast"], 0.0)
+        four = self.gradients(readout="pr_only", num_layers=4)
+        self.assertGreater(four["method"], 0.0)
+        self.assertGreater(four["ast"], 0.0)
+
     def test_the_per_type_readout_sees_both(self):
         seen = self.gradients(readout="per_type", num_layers=2)
         self.assertGreater(seen["method"], 0.0)
@@ -140,6 +148,20 @@ class Construction(unittest.TestCase):
         self.assertEqual(model.input_projs["method"][0].in_features, 71)
         # main pr, mean per type (method and ast also max), one flag per type
         self.assertEqual(model.readout_dim, 128 + 128 * 4 + 2 * 128 + 2 * 32 + 6)
+
+    def test_ast_pool_grid_changes_only_the_ast_slice(self):
+        both = code_model(self.vocab, ast_pool="both")
+        mean = code_model(self.vocab, ast_pool="mean")
+        maximum = code_model(self.vocab, ast_pool="max")
+        self.assertEqual(mean.readout_dim, maximum.readout_dim)
+        self.assertEqual(both.readout_dim - mean.readout_dim, 32)
+        for model in (mean, maximum):
+            out = model(Batch.from_data_list(self.graphs))
+            self.assertEqual(out.shape, (4, 2))
+
+    def test_unknown_ast_pool_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "ast pool"):
+            code_model(self.vocab, ast_pool="median")
 
     def test_a_model_without_ast_has_no_ast_modules(self):
         """The D_no_ast setting: method nodes stay, ast nodes are not an input at all."""

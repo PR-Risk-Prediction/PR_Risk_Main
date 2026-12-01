@@ -588,6 +588,7 @@ def code_model_options(args, node_feature_dims: dict, build_info: dict, vocabula
         "kind_dim": args.kind_dim,
         "token_vocab_size": vocabulary.size if vocabulary is not None else None,
         "token_dim": args.token_dim,
+        "ast_pool": args.ast_pool,
     }
 
 
@@ -1357,6 +1358,8 @@ def make_parser() -> argparse.ArgumentParser:
                         help="Sub-tokens kept per node: 'auto' (training split 99th percentile) or method=K,ast=K")
     parser.add_argument('--token_dim', type=int, default=cfg.TOKEN_DIM, help='Width of the sub-token bag')
     parser.add_argument('--kind_dim', type=int, default=cfg.KIND_DIM, help='Width of the ast kind embedding')
+    parser.add_argument('--ast_pool', choices=['mean', 'max', 'both'], default='both',
+                        help='Pool ast nodes by mean, max or both in the per-type readout')
 
     # Training hyperparameters
     parser.add_argument('--lr', type=float, default=cfg.LR)

@@ -118,7 +118,7 @@ def fig_glance():
     m1, b1, (p1t, p1b) = stage(0, s1, "Stage 1 · the current model · done", "blue", BLUE_D,
                                "Current model", "41 numbers, no code. Retrained with 5 seeds.", "blue",
                                "#b9dbf0")
-    m2, b2, (p2t, p2b) = stage(p1b + 22, s2, "Stage 2 · the extended model · next",
+    m2, b2, (p2t, p2b) = stage(p1b + 22, s2, "Stage 2 · the extended model · in progress",
                                "grey", INK2, "Extended model",
                                "plus method and AST nodes, built from the real change", "white", "#ccd4db")
     m3, b3, (p3t, p3b) = stage(p2b + 22, s3, "Stage 3 · how the engine proposes edits", "green", GREEN_D,
@@ -541,7 +541,7 @@ def fig_plan():
     cx = [lane_w + 8 + i * (cw + gap) for i in range(4)]
     heads = ["1 · Data", "2 · Build", "3 · Run", "4 · Report"]
     subs = ["database only", "models, tools, answer keys", "experiments", "write up"]
-    now = 1  # the column the study is in now: S9, the build
+    now = 2  # the current step is validation-only architecture selection
     for i, (h, s) in enumerate(zip(heads, subs)):
         x = cx[i]
         d.rect(x, 0, cw, 46, DARK if i == now else BLUE_T, None, r=8)
@@ -555,7 +555,7 @@ def fig_plan():
         ("Shared", [
             [("S0 · Freeze the split", "check author-history timing first", "white"),
              ("S3 · Damaged files", "for every buggy PR", "green")],
-            [("S10 · Damaged lines", "from the local Kafka clone", "green")],
+            [("S10 · Damaged lines", "complete: 47,395 PR-head lines", "green")],
             [], []]),
         ("Stage 1", [
             [("S2 · Tabular baselines", "and group ablations: first RQ1 numbers", "blue")],
@@ -568,13 +568,14 @@ def fig_plan():
             [("Stage 1 report", "RQ1 to RQ3", "dark")]]),
         ("Stage 2", [
             [],
-            [("S9 · Extended model", "method and AST nodes in the builder and loader, from the real change, then training", "white")],
-            [("S11 · RQ4 four arms", "with size controlled", "white"),
-             ("S12 · RQ5 fix replay", "and line-level localisation", "white")],
-            [("Stage 2 report", "RQ4 and RQ5", "dark")]]),
+            [("S9 · Extended model", "complete: 4,395 graphs and the RQ4 training runs", "green")],
+            [("S11 · RQ4 four arms", "Kafka evaluation complete", "green"),
+             ("Architecture revisit", "complete: C is the S12 fallback", "green"),
+             ("S12 · RQ5", "fix replay no-go; localisation remains", "amber")],
+            [("Stage 2 results package", "report, PDF, workbook and artifact index", "dark")]]),
         ("Stage 3", [
             [],
-            [("S13 · How big real fixes are", "needs only the damaged lines", "green")],
+            [("S13 · How big real fixes are", "deferred until Stage 2 is delivered", "white")],
             [("S14 · Generators G0 to G7", "and the rename control", "white"),
              ("S15 · LLM pilot, then the LLM arm", "hosted, with a local 7B check", "white"),
              ("S16 · Closeness to the fix", "and the blind rating", "white")],

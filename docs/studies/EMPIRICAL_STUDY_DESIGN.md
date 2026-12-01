@@ -10,8 +10,12 @@ actually broken**
 > ([Section 1.5](#15-amendment-of-23-october-2026)). Amended on 24 November 2026: a third stage
 > compares the ways of proposing counterfactual edits, including a large language model given the code
 > context ([Section 1.6](#16-amendment-of-24-november-2026)).
+> Status updated on 30 November 2026: S9 and S10 are complete, as are S11's Kafka evaluation and its
+> triggered validation-only architecture revisit. No candidate cleared the fixed selection margin,
+> so C was the qualified S12 fallback. S12's fix replay is also complete and its fixed rule returned
+> no-go; explanations are now limited to localisation ([Section 13](#13-order-of-work)).
 > Numbers marked *measured* were taken from the local PRismBench database on 19 October 2026.
-> Everything else is a plan.
+> Later build and run counts name their files. Research questions and decision rules remain the plan.
 >
 > Prepared by Thejitha Abeyrathna and Theekshana Wijerathne. The PDF edition for the supervisors is
 > [Empirical_Study_Design.pdf](Empirical_Study_Design.pdf).
@@ -1080,6 +1084,15 @@ For each buggy test PR whose fix applies cleanly:
 A12 effect size of at least 0.56, a small effect. **No-go** otherwise. On no-go, counterfactuals are
 still shown, but only to say *where* the concern sits, never *what to change*.
 
+**Result, 30 November 2026: no-go.** Exact patch, rebuild and matched-control gates retained 84 of
+638 PR/fix replays, covering 77 of 272 starting test PRs. At the PR level, mean real-fix drop was
+-0.00441 and matched-random drop -0.00146: difference -0.00295, 95% bootstrap interval
+[-0.00553, -0.00033], two-sided paired Wilcoxon Holm p = 4.92e-7, A12 = 0.326. The direction is the
+opposite of H5: real fixes raised the concern score slightly more than controls. Holding PR/file size
+fixed gave the same reading (difference -0.00334 [-0.00536, -0.00165]). Localisation still runs, but
+M3's *what to change* wording is withdrawn. Exact-applicability coverage and every exclusion reason
+are part of the result, not hidden attrition.
+
 ### 11.3 Localisation at method and line level
 
 | Method | What it points at |
@@ -1099,8 +1112,9 @@ Fix replay and localisation are reported separately for each **process profile**
 author, the author's prior bug rate, core contributor, commit count, description length and the
 bug-fix flag. This is amended (Section 1.5): the plan split by author experience only. If the model finds the
 damage equally well across profiles, process inputs are not getting in the way of the code evidence.
-We also measure the **context share** on replayed PRs. Where the real fix clears the flag, swapping the
-process inputs should change little.
+C, the qualified fallback, drops every process group. Its context share is therefore structurally
+zero and is audited as an invariant, not presented as learned evidence. The profile splits remain
+useful descriptive checks of coverage and localisation quality across populations.
 
 ```mermaid
 flowchart TB
@@ -1229,24 +1243,95 @@ flowchart TB
     R3["Stage 3 report"]
     S10 --> S13
     S12 --> S14
+    R2 -.->|stage gate| S13
     S13 --> S15
     S14 --> S15
     S15 --> S16
     S16 --> R3
 ```
 
-*Figure 10. Steps and what each depends on.*
-**How to read it:** an arrow means "needs". S2 and S3 need only the database and model A's graphs, so
+*Figure 10. Steps, data dependencies and the Stage 2 delivery gate.*
+**How to read it:** a solid arrow means "needs". The dashed R2-to-S13 arrow is a project gate, not a
+data dependency. S2 and S3 need only the database and model A's graphs, so
 they can start the same day as S0. The Stage 2 work on the extended model (S9) can proceed in parallel
-with Stage 1. Stage 3 needs Stage 2's model and its fix replay (S12), but S13 needs only the damaged
-lines, so it can run early.
+with Stage 1. Technically S13 needs only the damaged lines, but it belongs to Stage 3. It is therefore
+deferred until S12 localisation and the Stage 2 results package have been completed and delivered.
 
-**S9 is a build phase, not an experiment** (amended 24 November 2026). The AST pipeline already
-extracts method and AST nodes, and the model already accepts them with a readout per node type, but
-the graph builder does not add them yet. S9 adds them with their edges, makes the loader keep pull
-requests that have no Java file, settles how a method summarises its AST nodes, builds every Kafka
-graph from the PR's real change (Section 3.3) and trains the extended model. Its plan, [S9_BUILD_PLAN.md](S9_BUILD_PLAN.md), is reviewed
-before the code. The review-comment node is not part of S9 or of this study.
+### 13.1 Stage 2 completion gate and deliverables
+
+Stage 2 ends after S12 method/line localisation, not after S13. S13 measures the size of real fixes to
+set and interpret Stage 3 generator budgets; it does not answer RQ4 or RQ5. Starting it earlier is
+computationally possible, but would blur the study boundary and risk leaving the negative Stage 2
+result under-documented. The project therefore uses this order:
+
+1. complete all four S12 localisation rankers, their six fixed paired tests, process-profile checks,
+   cost table and attrition audit;
+2. freeze and deliver the Stage 2 results package below;
+3. begin S13 and the rest of Stage 3; and
+4. if S13 materially helps interpret localisation coverage or the three-statement budget, add it
+   later as a dated **Stage 3 context appendix**. It must not change Stage 2's locked cohorts, tests or
+   conclusions.
+
+The Stage 2 package will contain:
+
+| Deliverable | Purpose |
+|---|---|
+| `docs/studies/STAGE2_RESULTS.md` | canonical narrative result: S9 build validity, S10 ground truth, RQ4/S11, the architecture revisit, RQ5 fix replay and localisation, process profiles, cost, exclusions, threats and the no-go wording boundary |
+| `docs/studies/Stage2_Results_Report.pdf` | polished supervisor-facing rendering of the same result, with no numbers copied from anywhere except the frozen output artifacts |
+| `study/results/Stage2_Results.xlsx` | auditable tables for the S11 and S12 cohorts, per-PR aggregates, confidence intervals, paired tests and profile summaries; copied inputs are distinguished from formulas |
+| `docs/studies/STAGE2_ARTIFACT_INDEX.md` | commands, protocol and source hashes, graph/run identities, output paths and the exact files from which every report table is generated |
+| updated `Empirical_Study_Design.pdf` and `Codebase_Design.pdf` | final status, methodological consequences, implementation map and explicit remaining Stage 3 work |
+
+The machine-readable sources remain under `study/outputs/s11/` and `study/outputs/s12/`; they are
+evidence for the package, not substitutes for the report. Camel is either reported as a completed
+cold-start sensitivity or explicitly marked unavailable because its per-commit file data are absent.
+That limitation does not silently hold the Kafka Stage 2 report open.
+
+**S9 is complete** (status updated 29 November 2026). It added method and AST nodes and their edges,
+kept PRs without Java files, and built 4,395 version 6 Kafka graphs from each PR's real change
+(Section 3.3). The build checks are recorded in [S9_build_check.md](../../study/data/S9_build_check.md).
+The D6 validation check retained max aggregation for `in_method`. The six RQ4 settings have five
+deterministic runs each, and the D6 mean comparison has three. The build plan was
+[S9_BUILD_PLAN.md](S9_BUILD_PLAN.md). The review-comment node remains outside this study.
+
+**S11's Kafka evaluation is complete.** On 29 November 2026, `study/s11_evaluate.py` scored the six
+RQ4 settings and the added `C_pr_node` readout setting overall, within size quartiles and under the
+stricter label. It used 1,000 paired PR
+bootstrap resamples and compared the stages on their 879 shared test PRs, without changing Stage 1's
+report. The arm D context swaps also ran for all five seeds, after each reloaded model reproduced its
+saved predictions.
+
+The overall C minus A gain is +0.022 ROC-AUC with a 95% interval of [0.002, 0.043], so the fixed
+overall gain rule is supported. The gain is supported in size bins Q3 and Q4, but not Q1 and Q2; the
+stricter-label result is also inconclusive. D minus C is -0.011 [-0.030, 0.008], compatible with the
+design's matching rule but not proof of equivalence. The readout comparison is now resolved for both
+arms: C minus C_pr_node is +0.005 [-0.008, 0.018], and D minus D_pr_node is +0.006
+[-0.001, 0.012]. Neither shows a supported per-type readout gain. D minus D_no_ast is also compatible
+with no meaningful AST increment at -0.001 [-0.005, 0.003]. Under the prospective table in Section
+10.4, the combined readout result triggers the instruction to revisit the architecture. It does not
+erase C's separate overall gain over A, and it does not prove equivalence. On 30 November 2026 the
+validation-only grid, threshold and tie rule were frozen in
+[S11_ARCHITECTURE_REVISIT.md](S11_ARCHITECTURE_REVISIT.md), before any candidate run. All 21 runs
+completed. The highest candidate, `C_arch_no_ast_L2`, improved on C by +0.012 and on C_pr_node by
++0.015, short of both fixed +0.02 margins. C is therefore S12's qualified fallback; candidate seeds
+45 and 46 are not run. This does not establish code-node signal, which S12 tests separately through
+real-fix replay. Camel cold start still needs per-commit file data and runs.
+
+**S12's fix replay is complete.** Its fixed protocol was recorded in
+[S12_RQ5_PLAN.md](S12_RQ5_PLAN.md) before a candidate graph was scored. The 20-PR dry run passed all
+1,300 plumbing checks and discarded its probabilities. The final run retained 84 clean replays in
+77 PRs. Real fixes did not lower C's probability more than matched random edits; the PR-level
+difference was -0.00295 [-0.00553, -0.00033], Holm p = 4.92e-7 and A12 = 0.326. The fixed decision is
+no-go. S12 now proceeds only with method/line localisation, and Stage 3 generator outputs are compared
+as locations or model-changing edits, never as repair directions.
+
+**S10 is complete.** The read-only extractor traced 10,218 SZZ links in the PRs' real changes into
+47,996 evidence rows, representing 47,395 unique one-based lines in 2,296 frozen PR heads. Every
+useful line blamed to the linked introducing commit mapped to the corresponding PR head. The cached
+S3 artifact and the available `prrisk_kafka` database agree on 6,859 damaged real-change files;
+four are S3-only and 59 are database-only. The extractor keeps that restored-source difference in
+its audit record instead of combining the two silently. The check is
+[`S10_damaged_lines_check.md`](../../study/data/S10_damaged_lines_check.md).
 
 **First results.** S0 and S3 were run on 19 October 2026; their numbers appear in
 [Section 3.2](#32-ground-truth-for-the-damage) and [Section 6.1](#61-the-split). S2 (tabular baselines
@@ -1257,7 +1342,7 @@ first RQ1 numbers within a day.
 that the code works end to end. Its results are thrown away and never reported, because 20 PRs are too
 few to support any claim.
 
-**Where things run.** Steps that read the database (S0, S3 and the graph builds) run on the laptop,
+**Where things run.** Steps that read the database (S0, S3, S10 and the graph builds) run on the laptop,
 which holds the MongoDB copy. GNN training runs on the laptop GPU or on the department GPU server. The
 server has no database, so the built graphs are copied to it. Every long run is started from a
 terminal by a team member, with a logged command line. The runbook is `study/README.md`.

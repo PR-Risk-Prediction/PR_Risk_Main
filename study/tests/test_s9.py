@@ -32,7 +32,8 @@ def quiet(fn, *args):
 class Settings(unittest.TestCase):
     def test_every_setting_gets_the_base_options_once(self):
         lines = dry_run("S9")
-        self.assertEqual(len(lines), len(run_gnn.SETTINGS["S9"]))
+        defaults = [name for name in run_gnn.SETTINGS["S9"] if not name.startswith("C_arch_")]
+        self.assertEqual(len(lines), len(defaults))
         for line in lines:
             parts = line.split()
             for option in run_gnn.BASE_ARGS["S9"]:
@@ -46,12 +47,28 @@ class Settings(unittest.TestCase):
             return args[args.index(name) + 1]
 
         self.assertEqual(option("D", "--readout"), "per_type")
+        self.assertEqual(option("C_pr_node", "--readout"), "pr_only")
         self.assertEqual(option("D_pr_node", "--readout"), "pr_only")
         self.assertEqual(option("D", "--relation_aggr"), "in_method=max")
         self.assertEqual(option("D_mean", "--relation_aggr"), "in_method=mean")
         self.assertEqual(option("D_no_ast", "--drop_groups"), "ast")
         self.assertEqual(option("C", "--drop_groups"), "process")
+        self.assertEqual(option("C_pr_node", "--drop_groups"), "process")
         self.assertEqual(option("B", "--keep_groups"), "process,size")
+        self.assertEqual(option("C_arch_ast_mean_L2", "--ast_pool"), "mean")
+        self.assertEqual(option("C_arch_ast_max_L3", "--ast_pool"), "max")
+        self.assertEqual(option("C_arch_ast_max_L3", "--num_layers"), "3")
+        self.assertEqual(option("C_arch_no_ast_L2", "--drop_groups"), "process,ast")
+
+    def test_c_readout_comparison_changes_only_the_readout(self):
+        per_type = run_gnn.run_args("S9", "C")
+        pr_only = run_gnn.run_args("S9", "C_pr_node")
+
+        def without_readout(args):
+            index = args.index("--readout")
+            return args[:index] + args[index + 2:]
+
+        self.assertEqual(without_readout(per_type), without_readout(pr_only))
 
     def test_stage_1_configurations_get_no_base_options(self):
         for config in ("A", "B"):
