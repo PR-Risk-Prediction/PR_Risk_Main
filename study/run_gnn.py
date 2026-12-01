@@ -13,8 +13,10 @@ Settings remove feature groups (graph_training/feature_groups.py) before trainin
     A: full, no_author_history, no_size, size_only, author_history_only,
        no_process, process_only                                           (7 x 5 seeds = 35 runs)
     B: full, no_embeddings, no_siblings                                     (3 x 5 seeds = 15 runs)
-    S9: A (size only), B (process and size), C (no process), D (everything), D_pr_node (D read from
-       the PR node alone), D_no_ast (D without ast nodes), D_mean (the D6 check, never an arm)
+    S9: A (size only), B (process and size), C (no process), D (everything), C_pr_node and D_pr_node
+       (C and D read from the PR node alone), D_no_ast (D without ast nodes),
+       D_mean (the D6 check, never an arm). The C_arch_* settings are the validation-only
+       architecture revisit triggered by S11; they are not confirmatory RQ4 arms.
 
 Every run calls graph_training/train_gnn.py in its own process with the frozen split, train-only
 normalisation, early stopping and one seed, and writes to study/outputs/gnn/<config>/<setting>/seed<N>/
@@ -61,9 +63,17 @@ SETTINGS = {
         "B": ["--keep_groups", "process,size"],
         "C": ["--drop_groups", "process"],
         "D": [],
+        "C_pr_node": ["--drop_groups", "process", "--readout", "pr_only"],
         "D_pr_node": ["--readout", "pr_only"],
         "D_no_ast": ["--drop_groups", "ast"],
         "D_mean": ["--relation_aggr", "in_method=mean"],
+        "C_arch_ast_mean_L2": ["--drop_groups", "process", "--ast_pool", "mean"],
+        "C_arch_ast_max_L2": ["--drop_groups", "process", "--ast_pool", "max"],
+        "C_arch_both_L3": ["--drop_groups", "process", "--num_layers", "3"],
+        "C_arch_ast_mean_L3": ["--drop_groups", "process", "--ast_pool", "mean", "--num_layers", "3"],
+        "C_arch_ast_max_L3": ["--drop_groups", "process", "--ast_pool", "max", "--num_layers", "3"],
+        "C_arch_no_ast_L2": ["--drop_groups", "process,ast"],
+        "C_arch_no_ast_L3": ["--drop_groups", "process,ast", "--num_layers", "3"],
     },
 }
 
@@ -126,7 +136,8 @@ def main() -> int:
     graph_dir = (args.graph_dir or GRAPHS / f"kafka_{args.config}").resolve()
     if not args.dry_run and not any(graph_dir.glob("PR_*.pkl")):
         raise SystemExit(f"No PR_*.pkl in {graph_dir}. Build the graphs first (study/README.md).")
-    settings = args.settings.split(",") if args.settings else list(SETTINGS[args.config])
+    settings = (args.settings.split(",") if args.settings else
+                [name for name in SETTINGS[args.config] if not name.startswith("C_arch_")])
     seeds = parse_seeds(args.seeds)
     # One loaded-dataset cache per configuration, beside the runs that use it.
     cache = (args.out.parent / "cache" / f"kafka_{args.config}.pkl").resolve()

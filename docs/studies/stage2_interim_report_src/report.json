@@ -1,0 +1,9 @@
+{
+  "title": "Stage 2 Interim Results",
+  "footer": "Stage 2 Interim Results | Supervisor meeting",
+  "author": "Thejitha Abeyrathna, Theekshana Wijerathne",
+  "subject": "Interim results for RQ4 and RQ5 of the empirical study, prepared for the supervisor meeting on 1 December 2026",
+  "keywords": "PR risk prediction, graph neural network, code evidence, defect localisation, Stage 2, interim results",
+  "output": "../Stage2_Interim_Results_Report.pdf",
+  "cover": true
+}

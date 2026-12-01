@@ -53,6 +53,7 @@ RULES = [
     (r"^Multi-Label-pipeline/", "multilabel"),
     (r"^tools/", "tools"),
     (r"^study/", "study"),
+    (r"^(HANDOVER_STAGE2\.md|2026-11-27-115735-this-session-is-being-continued-from-a-previous-c\.txt)$", "docs"),
     (r"^(docs/|\.claude/|PR_REVIEW_GUIDE\.md|AGENTS\.md|CLAUDE\.md|README\.md|ATTRIBUTION\.md|KNOWN_ISSUES\.md|LICENSE)", "docs"),
     (r"^recovered/", "recovered"),
 ]

@@ -1,3 +1,14 @@
+<style>
+  .cover .cover-bar { margin-bottom: 16pt; }
+  .cover .subtitle { margin-bottom: 12pt; }
+  .cover .meta { padding: 6pt 0; margin-bottom: 12pt; }
+  .cover .glance { padding: 10pt 14pt 6pt; }
+  .cover .glance h4 { margin: 6pt 0 2pt; }
+  .cover .toc { margin-top: 9pt; padding: 9pt 14pt 7pt; break-inside: avoid; }
+  .plan-figure .frame { width: 84%; margin-left: auto; margin-right: auto; }
+  .references .refs { font-size: 8pt; line-height: 1.36; }
+  .references .refs .r { margin-bottom: 4.5pt; }
+</style>
 <!-- ================================================================ COVER -->
 <section class="cover">
   <div class="cover-bar"></div>
@@ -5,7 +16,7 @@
   <h1>Process or Code?<br>An Empirical Study Design</h1>
   <p class="subtitle">What our pull request risk model relies on, and whether its explanations can reach the code that was actually broken</p>
   <div class="meta">
-    <div><b>Type</b> Study design<span class="gap"></span><b>Issued</b> 19 October 2026<span class="gap"></span><b>Amended</b> 24 November 2026<span class="gap"></span><span class="pill green">Stage 1 complete</span></div>
+    <div><b>Type</b> Study design<span class="gap"></span><b>Issued</b> 19 October 2026<span class="gap"></span><b>Updated</b> 30 November 2026<span class="gap"></span><span class="pill amber">S12 fix replay: no-go</span></div>
     <div><b>Prepared by</b> Thejitha Abeyrathna and Theekshana Wijerathne</div>
     <div><b>Based on</b> PRismBench (queried 19 October 2026), PR_Risk_Main docs and code, Stage 1 results, published work</div>
   </div>
@@ -21,7 +32,7 @@
         <h4>Three stages</h4>
         <ol>
           <li><b>Stage 1, done:</b> the inherited model. RQ1 to RQ3.</li>
-          <li><b>Stage 2, next:</b> our extended model, which also sees the changed code. RQ4 and RQ5.</li>
+          <li><b>Stage 2, in progress:</b> Kafka RQ4, damaged-line extraction and RQ5 fix replay are complete. Fix replay returned no-go, so only localisation continues. Camel remains.</li>
           <li><b>Stage 3:</b> how the explanation engine proposes edits. RQ6.</li>
         </ol>
       </div>
@@ -130,7 +141,10 @@
       <tr><td></td><td>RQ5 split by process profile instead of by author experience alone</td><td>RQ5</td><td><span class="pill">replaces plan</span></td></tr>
       <tr><td class="k">24 Nov</td><td>A third stage compares the ways of proposing counterfactual edits, up to a large language model given the code context and a factual explanation. It answers the team's concern of 16 November 2026 that small edits may not resemble real fixes</td><td>RQ6</td><td><span class="pill">planned</span></td></tr>
       <tr><td></td><td>A review of published techniques adds fix templates, a rename control, and a setting in which the language model sees the rebuilt score</td><td>RQ6</td><td><span class="pill">planned</span></td></tr>
-      <tr><td></td><td>S9 is a build phase: method and AST nodes enter the graph builder and the loader, and the extended model is trained, before any Stage 2 experiment</td><td>Order of work</td><td><span class="pill">planned</span></td></tr>
+      <tr><td>29 November 2026</td><td>S9 is complete: 4,395 version 6 graphs and the six RQ4 settings are trained. S11 evaluated them plus C's PR-node readout with 1,000 paired resamples, and arm D's context swaps ran for five seeds</td><td>Order of work</td><td><span class="pill green">Kafka complete</span></td></tr>
+      <tr><td></td><td>S10 traced 47,395 unique later-fixed lines into 2,296 frozen PR heads. Its audit retains the small difference between the cached S3 artifact and the restored SZZ database</td><td>Ground truth, order of work</td><td><span class="pill green">complete</span></td></tr>
+      <tr><td>30 November 2026</td><td>The prospective readout rule triggered. A validation-only grid, a +0.02 selection margin against C and C_pr_node, and an exact-tie order were fixed before any candidate run. All 21 runs completed; no candidate cleared both margins, so C is S12's qualified fallback</td><td>RQ4, order of work</td><td><span class="pill green">complete</span></td></tr>
+      <tr><td></td><td>S12 replayed later fixes through C against five matched random controls. Real fixes moved the score in the wrong direction; the fixed rule returned no-go. Explanations are limited to localisation and may not say what to change</td><td>RQ5, M3</td><td><span class="pill amber">no-go</span></td></tr>
       <tr><td></td><td>Stage 2's graphs are built from each PR's real change, file nodes included</td><td>Section 3.3</td><td><span class="pill dark">decision</span></td></tr>
       <tr><td></td><td>The review-comment node is left out of the study. It needs new data collection, can leak the label, and exists only after review starts</td><td>Order of work</td><td><span class="pill dark">decision</span></td></tr>
     </tbody>
@@ -586,6 +600,10 @@
       <tr class="amber"><td class="k">Per-type readout does not beat PR-node readout for C and D</td><td>the readout change is not what makes code useful. Revisit the architecture</td></tr>
     </tbody>
   </table></div>
+  <div class="callout amber">
+    <div class="cl">Kafka result, 29 November 2026</div>
+    <p>C beats A overall by +0.022 ROC-AUC [0.002, 0.043], with supported gains in size bins Q3 and Q4 but not Q1 and Q2. C and D match under the fixed rule, but this is not an equivalence test. The completed readout comparisons are C minus C_pr_node +0.005 [-0.008, 0.018] and D minus D_pr_node +0.006 [-0.001, 0.012]. Neither supports a per-type readout gain, so the prospective table triggered its instruction to revisit the architecture. The AST increment is also unsupported: D minus D_no_ast is -0.001 [-0.005, 0.003]. All 21 validation-only candidate runs then completed. The strongest row, no-AST L2, gained only +0.012 over C and +0.015 over C_pr_node, below the fixed +0.02 margins. C is therefore S12's qualified fallback, not evidence that its code nodes carry signal.</p>
+  </div>
 </section>
 
 <!-- ================================================================ 10 RQ5 -->
@@ -612,6 +630,10 @@
     <div class="cl">The go rule, fixed in advance</div>
     <p><b>Go</b> if real fixes lower the score more than random edits, with p below 0.05 after correction and an A12 effect size of at least 0.56 (a small effect). <b>No-go</b> otherwise. On no-go, counterfactuals are still shown, but only to say <i>where</i> the concern sits, never <i>what to change</i>.</p>
   </div>
+  <div class="callout amber">
+    <div class="cl">Fix-replay result, 30 November 2026: no-go</div>
+    <p>Exact patch, rebuild and matched-control gates retained 84 of 638 PR/fix replays, covering 77 of 272 starting test PRs. At the PR level, the mean real-fix drop was -0.00441 and the matched-random drop -0.00146: difference -0.00295 [-0.00553, -0.00033], two-sided paired Wilcoxon Holm p = 4.92&times;10<sup>-7</sup>, A12 = 0.326. The direction is opposite to H5: real fixes raised the concern score slightly more than controls. The held-size difference was also negative, -0.00334 [-0.00536, -0.00165]. Localisation continues, but the system must not say what to change or call a candidate a repair.</p>
+  </div>
   <figure>
     <div class="frame"><!--FIG:rq5--></div>
     <figcaption><b>Figure 11.</b> Fix replay decides what explanations may say. Localisation checks whether they point at the damage, and its results are split by process profile.</figcaption>
@@ -621,7 +643,7 @@
   <p>Our counterfactual engine, GNNExplainer on the new method and AST nodes, the largest changed method, and a random pick are all scored with hit@1, hit@3 and MRR against the damaged lines and their methods. We also report <b>coverage</b>, the share of PRs for which each method gives any answer at all, so a method that answers only for easy PRs cannot look better than one that always answers.</p>
 
   <h3><span class="n">10.3</span>Do process inputs distort the code evidence?</h3>
-  <p>Fix replay and localisation are reported separately for each <b>process profile</b> of RQ1: first-time author, the author's prior bug rate, core contributor, commit count, description length and the bug-fix flag. This replaces the planned split by author experience alone (Section 1.5). If the model finds the damage equally well across profiles, process inputs are not getting in the way of the code evidence. We also measure the <b>context share</b> on replayed PRs: where the real fix clears the flag, swapping the process inputs should change little.</p>
+  <p>Fix replay and localisation are reported separately for each <b>process profile</b> of RQ1: first-time author, the author's prior bug rate, core contributor, commit count, description length and the bug-fix flag. This replaces the planned split by author experience alone (Section 1.5). C, the qualified fallback, drops every process group, so a context swap is structurally zero and is audited rather than presented as learned evidence. The profile splits remain descriptive checks of coverage and localisation quality across populations.</p>
 
   <h3><span class="n">10.4</span>Cost</h3>
   <p>Model calls and seconds per PR are recorded, including PRs where the search fails. This shows whether the engine is practical inside a review workflow, and it replaces the placeholder budget of 300 calls and 120 seconds with a measured one.</p>
@@ -841,27 +863,43 @@
 <!-- ================================================================ 12 -->
 <section class="sec flow">
   <div class="keep"><h2 id="s14"><span class="n">14</span>Order of work</h2>
-  <p class="lead">Stage 1 is complete. Stage 2 starts by building the extended model, and Stage 3 follows Stage 2's fix replay.</p>
+  <p class="lead">Stage 1, S9, S10, S11, the architecture revisit and S12 fix replay are complete. Fix replay returned no-go, so RQ5 continues only as localisation. The Stage 2 results package is delivered next; S13 remains a Stage 3 step and does not start before that gate.</p>
   <div class="cards three">
     <div class="card"><div class="cl">Stage 1 is complete</div><p>Steps S0 to S8 ran between 19 October and 23 November 2026. Their results are in the Stage 1 results report, <code>Stage1_Results_Report.pdf</code>, next to this design.</p></div>
     <div class="card"><div class="cl">A dry run first</div><p>Before any search runs on its full sample, its code runs on 20 PRs. This only checks that it works end to end. Its results are never reported: 20 PRs support no claim.</p></div>
-    <div class="card"><div class="cl">Where things run</div><p>Steps that read the database (S0, S3, graph builds) run on the laptop, which holds the MongoDB copy. GNN training runs on the laptop GPU or the department server, to which the built graphs are copied. Every long run is started from a terminal with a logged command line.</p></div>
+    <div class="card"><div class="cl">Where things run</div><p>Steps that read the database (S0, S3, S10 and graph builds) run on the laptop, which holds the MongoDB copy. GNN training runs on the laptop GPU or the department server, to which the built graphs are copied. Every long run is started from a terminal with a logged command line.</p></div>
   </div></div>
-  <div class="keep"><h3>What happens next</h3>
+  <h3>The current steps</h3>
   <ol class="steps">
-    <li><b>Build the extended model (S9).</b> Method and AST nodes enter the graph builder and the loader, every Kafka graph is built from the PR's real change, and the model is trained. The build plan is <code>docs/studies/S9_BUILD_PLAN.md</code>, reviewed before any code.</li>
-    <li><b>Extract the damaged lines (S10),</b> then measure how big real fixes are (S13).</li>
-    <li><b>Run Stage 2.</b> RQ4's arms (S11), then RQ5's fix replay and localisation (S12), and the Stage 2 report.</li>
-    <li><b>Run Stage 3.</b> The generators (S14), the language model pilot and arm (S15), closeness to the fix and the blind rating (S16), and the Stage 3 report.</li>
-  </ol></div>
-  <figure>
+    <li><b>S9 is complete.</b> The builder produced 4,395 version 6 Kafka graphs from each PR's real change. The build checks passed, and D6 retained max aggregation for <code>in_method</code>. The six RQ4 settings have five deterministic runs each, plus three D6 mean runs. The checks are recorded in <code>study/data/S9_build_check.md</code>.</li>
+    <li><b>S10 is complete.</b> It mapped 10,218 SZZ links to 47,395 unique later-fixed lines in 2,296 frozen PR heads. All 47,996 useful line-level evidence rows mapped. The audit records four S3-only and 59 database-only damaged real-change files. These data are ready for S13, but S13 is deliberately held until Stage 2 is delivered.</li>
+    <li><b>S11 and its architecture revisit are complete.</b> The 1,000-resample paired report covers 879 shared test PRs, size quartiles and the stricter label. Arm D's context swaps and both readout comparisons are complete. C beats A overall, but neither C nor D shows a supported per-type readout gain. The validation-only grid and selection rule were frozen before the 21 candidate runs. No candidate cleared both +0.02 margins, so C is the qualified S12 fallback and candidate seeds 45 and 46 are unnecessary. Camel cold start still awaits file data and runs.</li>
+    <li><b>S12 fix replay is complete; localisation remains.</b> The final cohort has 84 clean replays in 77 PRs. Real fixes did not lower C's score more than five matched random controls: difference -0.00295 [-0.00553, -0.00033], Holm p = 4.92&times;10<sup>-7</sup>, A12 = 0.326. The fixed result is no-go, so method/line evaluation may say where concern sits but never what to change.</li>
+    <li><b>Deliver Stage 2.</b> Freeze the narrative Markdown report and supervisor PDF, the auditable results workbook and the artifact index from the completed S11/S12 outputs. Camel is either a completed sensitivity or an explicit unavailable-data limitation.</li>
+    <li><b>Then run Stage 3.</b> Start with S13 fix-size measurement, then the generators (S14), the language model pilot and arm (S15), closeness to the fix and the blind rating (S16), and the Stage 3 report.</li>
+  </ol>
+  <div class="keep">
+    <h3>The Stage 2 results package</h3>
+    <table class="t compact">
+      <thead><tr><th>Document</th><th>What it contains</th></tr></thead>
+      <tbody>
+        <tr><td><code>STAGE2_RESULTS.md</code></td><td>The canonical S9-S12 narrative: build validity, damaged-line ground truth, RQ4, architecture revisit, fix replay, localisation, profiles, cost, exclusions, threats and the no-go wording boundary</td></tr>
+        <tr><td><code>Stage2_Results_Report.pdf</code></td><td>The supervisor-facing rendering generated only from frozen S11/S12 artifacts</td></tr>
+        <tr><td><code>Stage2_Results.xlsx</code></td><td>Auditable cohort, per-PR, interval, paired-test and process-profile tables, with copied inputs distinguished from formulas</td></tr>
+        <tr><td><code>STAGE2_ARTIFACT_INDEX.md</code></td><td>Commands, protocol and source hashes, graph/run identities and the exact source artifact for every table</td></tr>
+        <tr><td>Updated design PDFs</td><td>The final status, methodological consequences, implementation map and remaining Stage 3 work</td></tr>
+      </tbody>
+    </table>
+    <p class="note">S13 may later add a dated Stage 3 context appendix about real-fix size. It cannot alter Stage 2's locked cohort, tests or conclusions.</p>
+  </div>
+  <figure class="plan-figure">
     <div class="frame"><!--FIG:plan--></div>
-    <figcaption><b>Figure 14.</b> The steps by phase. Stage 1 ran from 19 October to 23 November 2026. S9 builds the extended model next, and S13 can run as soon as the damaged lines exist.</figcaption>
+    <figcaption><b>Figure 14.</b> The steps by phase. S12 localisation and the Stage 2 results package come before the Stage 3 gate; S13 is not a Stage 2 task.</figcaption>
   </figure>
 </section>
 
 <!-- ================================================================ REFERENCES -->
-<section class="sec flow">
+<section class="sec flow references">
   <div class="keep"><h2 id="refs">References</h2>
   <div class="refs" style="margin-top:12pt">
     <div class="r"><span class="i">[1]</span><span>Y. Kamei, E. Shihab, B. Adams, A. E. Hassan, A. Mockus, A. Sinha and N. Ubayashi, &ldquo;A large-scale empirical study of just-in-time quality assurance,&rdquo; <i>IEEE Transactions on Software Engineering</i>, vol. 39, no. 6, 2013.</span></div>

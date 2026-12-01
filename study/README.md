@@ -11,6 +11,7 @@ S12) follow Section 13 of the design.
 | `s0_freeze_split.py` | S0 | freezes the time-ordered 70/10/20 Kafka split, writes the PR table | MongoDB |
 | `s0_check_author_history.py` | S0 | checks that author history uses only what was known before the PR | MongoDB |
 | `s3_damaged_files.py` | S3 | damaged files per buggy PR, and the stricter label | MongoDB |
+| `s10_damaged_lines.py` | S10 | maps the later fixes to exact one-based lines in each frozen PR head | MongoDB SZZ rows, clone, S3 and S4 |
 | `s2_tabular.py` | S2 | logistic regression, XGBoost, size-only and smallest-first; every feature group removed and kept alone | model A graphs |
 | `run_gnn.py` | S1, RQ1 | trains the inherited GNN, every setting and seed, resumable | graphs, GPU |
 | `evaluate.py` | all | scores every run the same way, writes `outputs/summary.md` | predictions |
@@ -21,6 +22,10 @@ S12) follow Section 13 of the design.
 | `s7_rq3_rankers.py` | S7 | RQ3 rankings of each PR's real change: GNNExplainer, file occlusion, largest file, random | MongoDB, clone, trained runs, damaged files, S4 |
 | `s7_counterfactual_file.py` | S7 | RQ3's counterfactual file: E3's greedy search on S7's rows, ranked against the damaged files | MongoDB, clone, trained runs, S7 |
 | `s8_rating.py` | S8 | blind rating of 60 counterfactuals: one workbook per rater, then Cohen's kappa | S6, MongoDB (titles) |
+| `s11_architecture.py` | S11 | validation-only AST-pool and depth revisit triggered by the completed readout rule | architecture-grid predictions |
+| `s12_replay.py`, `s12_controls.py`, `s12_fix_replay.py` | S12 | exact real-fix replay, matched controls and the completed no-go decision | clone, version 6 graphs, C runs, S10 |
+| `s12_localisation.py` | S12 | method/line GNNExplainer, largest-location and deterministic-random rankings | version 6 graphs, C runs, S10, GPU |
+| `s12_candidates.py` | S12 | deterministic G1 undo and G2 mutation candidates plus the fixed tiered search | clone and candidate graph builder |
 | `common.py`, `trained.py` | | paths, metrics, reloading a trained run | |
 
 Committed data, produced by the S0 and S3 scripts on 19 October 2026:
@@ -33,7 +38,7 @@ Committed data, produced by the S0 and S3 scripts on 19 October 2026:
 | `data/author_history_check.md` | the S0 author-history check (read this before reading any RQ1 author result) |
 
 `data/kafka_pr_files.csv.gz` (damaged files, 2.7 MB), `data/kafka_real_change.csv.gz` (each PR's real
-change, from S4) and `outputs/` are not committed.
+change, from S4), S10's generated line/link tables and `outputs/` are not committed.
 
 ## The stored file lists are not the PR's change (S4)
 
@@ -242,13 +247,229 @@ python study/s9_checks.py d6
   to `in_method=mean` in the S9 `BASE_ARGS` of `run_gnn.py`, and move `study/outputs/gnn/S9/D` aside
   before the RQ4 runs. Otherwise those runs reuse D's seeds 42 to 44, because a run with a `run.json`
   is skipped.
-- **D with 5 seeds** is the extended model that S12 explains.
+- **The S12 model is not chosen automatically.** The completed readout rule triggered the
+  validation-only architecture revisit below. It selects a candidate or records C as a qualified
+  fallback before S12 starts.
 
 One PR can be scored with a trained run, on the laptop, where MongoDB and the clone are:
 
 ```
 python HeterogeneousGraphBuilding/graph_training/score_pr.py --pr 4455 --db-name prism_kafka_test --repo-owner apache --repo-name kafka --repo-path repos/kafka_repo --run-dir study/outputs/gnn/S9/D/seed42
 ```
+
+### S11: evaluate the Stage 2 runs
+
+The plan is [S11_EVALUATION_PLAN.md](../docs/studies/S11_EVALUATION_PLAN.md). The evaluator reads saved
+predictions, checks the complete seed coverage and frozen PR cohorts, and writes separate S11 tables.
+It uses the same metrics and validation threshold rule as Stage 1. Its 1,000 paired PR bootstrap
+resamples cover all prediction measures, size quartiles, the stricter label and the cross-stage
+comparisons on 879 shared test PRs. D_mean stays in the validation-only D6 check.
+
+On the laptop, generate arm D's context swaps first, then evaluate:
+
+```text
+python study/s5_context_swap.py --config S9 --graph-dir study/graphs/kafka_S9 --no-cuda
+python study/s11_evaluate.py
+```
+
+S9 context swaps use the saved normalisation and token vocabulary, verify restored predictions, and
+keep method and AST nodes intact. They write per-PR rows and provenance under
+`study/outputs/s11/context_swap/S9_D`. Scoring batches are bounded by graph and node counts. On a CPU,
+setting `OMP_NUM_THREADS=8` and `MKL_NUM_THREADS=8` avoids excessive thread overhead. Edge occlusion is
+omitted because the per-type readout still pools nodes after their edges are cut.
+
+The evaluator writes `study/outputs/s11/runs.csv`, `summary.json` and `summary.md`. It can run before
+context swaps exist and will mark them pending. Partial or inconsistent swap artifacts are an error.
+Use `--outputs` to select the prediction root, `--out` to select a separate report directory, and
+`--context-dir` to select the directory containing `S9_D`. Fewer resamples with `--reps` are exploratory.
+The Stage 1 evaluator and reports are unchanged.
+
+The readout rule is complete. Five `C_pr_node` runs finished on the department server on 29 November
+2026. This setting has C's inputs and changes only the readout to `pr_only`. The paired overall
+ROC-AUC differences are:
+
+- C minus C_pr_node: +0.005, 95% interval [-0.008, 0.018].
+- D minus D_pr_node: +0.006, 95% interval [-0.001, 0.012].
+
+Both are below the fixed 0.02 margin and include zero. This is compatible with the matching rule,
+not proof of equivalence. The prospective table therefore triggers its architecture action: neither
+C nor D shows a supported gain from per-type readout, so revisit the architecture. C's separate gain
+over A remains supported at +0.022 [0.002, 0.043].
+
+For reproduction, the server command is:
+
+```text
+python study/run_gnn.py --config S9 --settings C_pr_node --seeds 42-46
+```
+
+If the server has the old runner, copy the laptop's updated file under a separate name. From the
+project root in laptop PowerShell:
+
+```powershell
+scp study/run_gnn.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/run_gnn_s11.py
+```
+
+In the connected server terminal, check the shared GPU and disk, enter tmux, then run the copied
+runner. The existing graphs and training environment stay in use:
+
+```bash
+cd ~/FYP_PR_Risk/PR_Risk_Main
+nvidia-smi
+df -h ~
+tmux new -A -s study
+source .venv/bin/activate
+python study/run_gnn_s11.py --config S9 --settings C_pr_node --seeds 42-46
+```
+
+Copy back only that setting from laptop PowerShell and rerun S11:
+
+```powershell
+scp -r cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/outputs/gnn/S9/C_pr_node study/outputs/gnn/S9/
+.venv/Scripts/python.exe study/s11_evaluate.py
+```
+
+The report keeps Camel cold start and RQ5 explicitly pending until their evidence exists. Unadjusted
+intervals do not establish equivalence or a corrected family of significance tests.
+
+### S11 architecture revisit before S12 (complete)
+
+The fixed plan is
+[S11_ARCHITECTURE_REVISIT.md](../docs/studies/S11_ARCHITECTURE_REVISIT.md). It completes the AST
+mean, max or both pool and two versus three layer grid already named in the design. Every candidate
+uses C's inputs, with process removed. The graphs do not change.
+
+Copy the updated runner and its two training modules from laptop PowerShell. These three files are
+the only server-side code changes needed for this grid:
+
+```powershell
+scp study/run_gnn.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/run_gnn_arch.py
+scp HeterogeneousGraphBuilding/graph_training/train_gnn.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/HeterogeneousGraphBuilding/graph_training/train_gnn.py
+scp HeterogeneousGraphBuilding/graph_training/model_definition.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/HeterogeneousGraphBuilding/graph_training/model_definition.py
+```
+
+On the department server, use the existing version 6 graphs and environment:
+
+```bash
+cd ~/FYP_PR_Risk/PR_Risk_Main
+nvidia-smi
+df -h ~
+tmux new -A -s study
+source .venv/bin/activate
+python study/run_gnn_arch.py --config S9 --settings C_arch_ast_mean_L2,C_arch_ast_max_L2,C_arch_both_L3,C_arch_ast_mean_L3,C_arch_ast_max_L3,C_arch_no_ast_L2,C_arch_no_ast_L3 --seeds 42-44
+```
+
+Copy only those seven folders back, then apply the frozen validation rule on the laptop:
+
+```powershell
+$settings = 'C_arch_ast_mean_L2','C_arch_ast_max_L2','C_arch_both_L3','C_arch_ast_mean_L3','C_arch_ast_max_L3','C_arch_no_ast_L2','C_arch_no_ast_L3'
+foreach ($setting in $settings) { scp -r "cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/outputs/gnn/S9/$setting" study/outputs/gnn/S9/ }
+.venv/Scripts/python.exe study/s11_architecture.py
+```
+
+The evaluator read validation rows only. None of the seven candidates beat both C and C_pr_node by
+the required 0.02 mean validation ROC-AUC. The strongest candidate was
+`C_arch_no_ast_L2` at 0.755, only +0.012 over C and +0.015 over C_pr_node. The fixed rule therefore
+keeps C as S12's qualified fallback. Candidate seeds 45 and 46 are not run. This is not a claim that
+method or AST nodes carry signal; S12's real-fix replay is the separate go or no-go test.
+
+### S10: extract the damaged lines
+
+Run S10 on the laptop, where MongoDB and `repos/kafka_repo` are available. It reads both sources and
+does not modify either. This restored MongoDB copy is named `prrisk_kafka`:
+
+```text
+python study/s10_damaged_lines.py --db-name prrisk_kafka
+```
+
+The SZZ introducing commit is commonly Kafka's squash-merge commit, not an ancestor of the fetched
+GitHub PR head. S10 therefore blames the deleted lines at each later fix, then maps unchanged lines
+from the squash commit into `refs/prrisk/pr/<n>` using zero-context Git hunks. It excludes blank and
+comment-only lines with PyDriller SZZ's filter. Read-only Git work uses up to eight workers; use
+`--workers 1` for a serial diagnostic, and `--prs 11508` to probe one PR.
+
+It writes generated `data/kafka_damaged_lines.csv.gz`, the audit table
+`data/kafka_damaged_line_links.csv.gz`, and the committed summary
+`data/S10_damaged_lines_check.md`. The summary records any difference between the cached S3
+file-level artifact and the selected database instead of assuming that two restored data copies are
+identical.
+
+### S12 fix replay (complete: no-go)
+
+The fixed protocol is [S12_RQ5_PLAN.md](../docs/studies/S12_RQ5_PLAN.md). It uses C as the qualified
+fallback chosen by the completed architecture revisit. Patch extraction and graph rebuilding run on
+the laptop because they need `repos/kafka_repo` and `study/graphs/kafka_S9`; the department server is
+not needed.
+
+The non-reportable plumbing check scores original, real, five random, and all held-size counterparts,
+then discards their probabilities:
+
+```powershell
+.venv\Scripts\python.exe study\s12_dry_run.py --prs 20
+```
+
+It passed 20/20 PRs and 1,300 model checks, reproducing saved scores within 5.50e-7. The final command
+is resumable through one cache record per PR:
+
+```powershell
+.venv\Scripts\python.exe study\s12_fix_replay.py
+```
+
+The final cohort contains 638 PR/fix pairs from 272 test PRs. Exact patches and matched controls were
+available for 84 replays in 77 PRs. Mean real-fix drop was -0.00441, versus -0.00146 for matched
+random edits; the PR-level difference was -0.00295 (95% bootstrap interval [-0.00553, -0.00033]),
+Holm p = 4.92e-7 and A12 = 0.326. The required direction failed, and the held-size sensitivity also
+favoured neither repair wording nor real fixes. The fixed result is **no-go**: subsequent work may
+localise concern, but must not say what to change or call a candidate a repair. Outputs are under
+`outputs/s12/`; every excluded replay retains its reason in `cohort.csv`.
+
+### S12 localisation (baselines complete; counterfactual engine next)
+
+The operational rules are frozen in
+[S12_LOCALISATION_PROTOCOL.md](../docs/studies/S12_LOCALISATION_PROTOCOL.md). A `(PR, seed)` enters
+when C flags the buggy test PR, S10 supplies a Java target line and the stored probability reproduces.
+The PR remains the inferential unit. Uncovered ranker rows remain in the denominator with zero hits
+and zero reciprocal rank.
+
+The first full attempt exposed and was invalidated by explainer/model state sharing; its three-PR
+summary is not a result. [S12_LOCALISATION_RUN_AUDIT.md](../docs/studies/S12_LOCALISATION_RUN_AUDIT.md)
+records the defect, correction and checks. The corrected 200-epoch replacement run admitted all
+1,044 starting pairs across 238 PRs. Its descriptive PR-level MRRs were 0.415 method and 0.129 line
+for GNNExplainer, 0.471 and 0.200 for largest-location, and 0.347 and 0.092 for deterministic random.
+These are baseline results, not confirmatory comparisons.
+
+The next GPU job generates the frozen G3 fill-in-the-middle cache. G1 undo, G2 mutation generation,
+G3 placement and the greedy engine are implemented and unit-tested. G3 uses the pinned
+`Qwen/Qwen2.5-Coder-1.5B` revision
+`df3ce67c0e24480f20468b6ef2894622d69eb73b`, greedy decoding and the fixed limits in the protocol.
+The source cache avoids copying the Kafka Git checkout to the server. A fresh plan from the
+corrected baseline contains 18,346 unique gaps for 1,043 pairs; one pair remains in the denominator
+as uncovered because its stored size feature could not be reproduced. Generate or resume it with:
+
+```bash
+export HF_HOME="$PWD/study/outputs/huggingface"
+python study/s12_fim.py --batch-size 4 2>&1 | tee study/outputs/s12/fim_cache.log
+```
+
+The command needs no MongoDB or Kafka checkout. It checkpoints every gap and is safe to rerun. Do
+not start `s12_engine.py` until `outputs/s12/fim_cache/manifest.json` says `"status": "complete"`.
+The engine then evaluates G1--G3, writes the fourth ranker, and preserves every failed or uncovered
+pair in the denominator. Only after that output exists are the fixed six paired tests, process
+profile, cost table and attrition audit run.
+
+### Stage 2 delivery gate
+
+S13 is not part of this runbook's active Stage 2 path. Although it can read S10 without waiting for
+S12, it answers Stage 3's fix-size and generator-budget question. Finish localisation first, then
+deliver `docs/studies/STAGE2_RESULTS.md`, `Stage2_Results_Report.pdf`,
+`study/results/Stage2_Results.xlsx` and `docs/studies/STAGE2_ARTIFACT_INDEX.md`. Only after that package
+is frozen does S13 begin. A later fix-size appendix may add context, but it may not revise Stage 2's
+cohorts, tests or conclusions.
+
+`docs/studies/STAGE2_INTERIM_RESULTS.md` and `Stage2_Interim_Results_Report.pdf` are the evidence pack
+for the 1 December 2026 supervisor meeting. They include completed Kafka RQ4, architecture, fix-replay
+and three-ranker baseline results. They clearly mark the counterfactual ranker, six tests, cost and
+attrition tables, Camel confirmation and final package as pending. The interim report is not the
+Stage 2 completion artifact.
 
 ### Timing
 
@@ -269,7 +490,7 @@ The server (`ssh cse-fyp`) answers directly on the campus Wi-Fi and needs the un
 It ignores ping, so test it with `ssh -o ConnectTimeout=8 cse-fyp hostname`. Its GPU and disk are
 shared with other groups.
 
-The server trains and nothing else. Graphs are built on the laptop from `prism_kafka_test`, the database
+The server trains and runs GPU-only GNNExplainer jobs. Graphs are built on the laptop from `prism_kafka_test`, the database
 Stage 1 used, and copied over. The code comes from git, and so do `study/splits` and `study/data`.
 Checks and evaluation run on the laptop, after the runs are copied back.
 
