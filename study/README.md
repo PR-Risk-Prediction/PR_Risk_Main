@@ -296,36 +296,28 @@ not proof of equivalence. The prospective table therefore triggers its architect
 C nor D shows a supported gain from per-type readout, so revisit the architecture. C's separate gain
 over A remains supported at +0.022 [0.002, 0.043].
 
-For reproduction, the server command is:
+To reproduce it, run it on the server from git, as "Running on the department server" below
+describes. Never copy code files onto the server: every `run.json` records the commit it ran from
+(`git_sha`), and a copied file makes that record wrong. The code is on `study-stage-2-interim`:
 
-```text
+```
+cd ~/FYP_PR_Risk/PR_Risk_Main && git status && git fetch origin && git checkout study-stage-2-interim && git pull
+nvidia-smi && df -h ~
+tmux new -A -s study
+```
+
+Then, inside the tmux session:
+
+```
+cd ~/FYP_PR_Risk/PR_Risk_Main && source .venv/bin/activate
 python study/run_gnn.py --config S9 --settings C_pr_node --seeds 42-46
 ```
 
-If the server has the old runner, copy the laptop's updated file under a separate name. From the
-project root in laptop PowerShell:
+Copy back only that setting (laptop, Git Bash, repository root), then rerun S11 on the laptop:
 
-```powershell
-scp study/run_gnn.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/run_gnn_s11.py
 ```
-
-In the connected server terminal, check the shared GPU and disk, enter tmux, then run the copied
-runner. The existing graphs and training environment stay in use:
-
-```bash
-cd ~/FYP_PR_Risk/PR_Risk_Main
-nvidia-smi
-df -h ~
-tmux new -A -s study
-source .venv/bin/activate
-python study/run_gnn_s11.py --config S9 --settings C_pr_node --seeds 42-46
-```
-
-Copy back only that setting from laptop PowerShell and rerun S11:
-
-```powershell
-scp -r cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/outputs/gnn/S9/C_pr_node study/outputs/gnn/S9/
-.venv/Scripts/python.exe study/s11_evaluate.py
+ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar cf - study/outputs/gnn/S9/C_pr_node" | tar xf -
+python study/s11_evaluate.py
 ```
 
 The report keeps Camel cold start and RQ5 explicitly pending until their evidence exists. Unadjusted
@@ -338,32 +330,21 @@ The fixed plan is
 mean, max or both pool and two versus three layer grid already named in the design. Every candidate
 uses C's inputs, with process removed. The graphs do not change.
 
-Copy the updated runner and its two training modules from laptop PowerShell. These three files are
-the only server-side code changes needed for this grid:
+The grid needs the `--ast_pool` option of `train_gnn.py` and `model_definition.py`, which is on
+`study-stage-2-interim`. Check out that branch on the server as for `C_pr_node` above, then run the
+grid inside the tmux session:
 
-```powershell
-scp study/run_gnn.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/run_gnn_arch.py
-scp HeterogeneousGraphBuilding/graph_training/train_gnn.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/HeterogeneousGraphBuilding/graph_training/train_gnn.py
-scp HeterogeneousGraphBuilding/graph_training/model_definition.py cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/HeterogeneousGraphBuilding/graph_training/model_definition.py
+```
+cd ~/FYP_PR_Risk/PR_Risk_Main && source .venv/bin/activate
+python study/run_gnn.py --config S9 --settings C_arch_ast_mean_L2,C_arch_ast_max_L2,C_arch_both_L3,C_arch_ast_mean_L3,C_arch_ast_max_L3,C_arch_no_ast_L2,C_arch_no_ast_L3 --seeds 42-44
 ```
 
-On the department server, use the existing version 6 graphs and environment:
+Copy only those seven folders back (laptop, Git Bash, repository root), then apply the frozen
+validation rule on the laptop:
 
-```bash
-cd ~/FYP_PR_Risk/PR_Risk_Main
-nvidia-smi
-df -h ~
-tmux new -A -s study
-source .venv/bin/activate
-python study/run_gnn_arch.py --config S9 --settings C_arch_ast_mean_L2,C_arch_ast_max_L2,C_arch_both_L3,C_arch_ast_mean_L3,C_arch_ast_max_L3,C_arch_no_ast_L2,C_arch_no_ast_L3 --seeds 42-44
 ```
-
-Copy only those seven folders back, then apply the frozen validation rule on the laptop:
-
-```powershell
-$settings = 'C_arch_ast_mean_L2','C_arch_ast_max_L2','C_arch_both_L3','C_arch_ast_mean_L3','C_arch_ast_max_L3','C_arch_no_ast_L2','C_arch_no_ast_L3'
-foreach ($setting in $settings) { scp -r "cse_g2@10.8.100.23:~/FYP_PR_Risk/PR_Risk_Main/study/outputs/gnn/S9/$setting" study/outputs/gnn/S9/ }
-.venv/Scripts/python.exe study/s11_architecture.py
+for s in C_arch_ast_mean_L2 C_arch_ast_max_L2 C_arch_both_L3 C_arch_ast_mean_L3 C_arch_ast_max_L3 C_arch_no_ast_L2 C_arch_no_ast_L3; do ssh cse-fyp "cd ~/FYP_PR_Risk/PR_Risk_Main && tar cf - study/outputs/gnn/S9/$s" | tar xf -; done
+python study/s11_architecture.py
 ```
 
 The evaluator read validation rows only. None of the seven candidates beat both C and C_pr_node by

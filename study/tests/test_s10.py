@@ -9,10 +9,14 @@ from pathlib import Path
 
 STUDY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(STUDY))
-from s10_damaged_lines import GitEvidence, deleted_lines, parse_blame, useful
+from s10_damaged_lines import GitEvidence, deleted_lines, parse_blame, shown_path, useful
 
 
 class Parsers(unittest.TestCase):
+    def test_the_report_names_no_local_folder(self):
+        self.assertEqual(shown_path(STUDY.parent / "repos" / "kafka_repo"), "repos/kafka_repo")
+        self.assertEqual(shown_path(Path(tempfile.gettempdir()) / "kafka_repo"), "kafka_repo")
+
     def test_zero_context_diff_tracks_only_old_side_lines(self):
         diff = """@@ -2,2 +2,2 @@\n-old two\n+new two\n-old three\n+new three\n@@ -8 +8,0 @@\n-gone\n"""
         self.assertEqual(deleted_lines(diff), {2: "old two", 3: "old three", 8: "gone"})

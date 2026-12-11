@@ -213,5 +213,5 @@ more than the controls. With size held fixed, the difference remained negative a
 The decision is therefore **no-go**. S12 continues with localisation, but neither S12 nor Stage 3 may
 describe a candidate as a repair or tell a developer what to change. The exact outputs are
 `study/outputs/s12/cohort.csv`, `replays.csv`, `summary.json` and `summary.md`. Exact application is
-restrictive—84/638 replays (13.2%) and 77/272 PRs (28.3%) were eligible—so the result is stated for
-that clean-replay cohort and the exclusion table is reported beside it.
+restrictive: only 84 of 638 replays (13.2%) and 77 of 272 PRs (28.3%) were eligible. So the result is
+stated for that clean-replay cohort, and the exclusion table is reported beside it.

@@ -256,6 +256,16 @@ def source_tables():
     return real, damaged
 
 
+def shown_path(path: Path) -> str:
+    """How the committed report names a path: relative to the repository when it is inside it, else by
+    its folder name alone, so that no local user folder ends up in the report."""
+    path = Path(path).resolve()
+    try:
+        return path.relative_to(REPO.resolve()).as_posix()
+    except ValueError:
+        return path.name
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--db-name", default=KAFKA_DB)
@@ -340,7 +350,7 @@ def main() -> None:
     unique = {(row["pr_number"], row["path"], row["line"]) for row in line_rows}
     mapped_prs = {row["pr_number"] for row in line_rows}
     report = ["# S10 damaged-line check", "",
-              f"Database `{args.db_name}`. Clone `{args.repo}`. {len(links):,} SZZ links for {len(wanted):,} selected PRs.", "",
+              f"Database `{args.db_name}`. Clone `{shown_path(args.repo)}`. {len(links):,} SZZ links for {len(wanted):,} selected PRs.", "",
               f"The cached S3 artifact and this database agree on "
               f"{len(expected_damaged & derived_damaged):,} damaged files in the real PR change. "
               f"There are {len(s3_only):,} S3-only and {len(db_only):,} database-only files; "
