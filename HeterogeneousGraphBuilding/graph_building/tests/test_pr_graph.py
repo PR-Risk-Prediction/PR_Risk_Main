@@ -401,5 +401,129 @@ class Driver(unittest.TestCase):
             self.run_build()
 
 
+
+class TextEmbeddings(unittest.TestCase):
+    """
+    The build for the Stage 3 CF study: the seniors' embedding encoders, fed each file's own PR diff, and
+    no method or ast nodes. CodeBERT is replaced by a stand-in that records what it was asked to embed.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        from unittest import mock
+
+        import node_encoders_with_embedding as encoders
+
+        cls.seen = {"code": [], "pr": [], "commit": []}
+
+        def vector(text):
+            return np.full(768, (len(text) % 97) / 97.0, dtype=np.float32)
+
+        def code(text):
+            cls.seen["code"].append(text)
+            return vector(text)
+
+        def pr_text(title, description=""):
+            cls.seen["pr"].append(title)
+            return vector(title)
+
+        def message(text):
+            cls.seen["commit"].append(text)
+            return vector(text)
+
+        cls.patches = [mock.patch.object(encoders, "get_code_embedding", code),
+                       mock.patch.object(encoders, "get_pr_text_embedding", pr_text),
+                       mock.patch.object(encoders, "get_commit_message_embedding", message)]
+        for p in cls.patches:
+            p.start()
+        cls.ctx = make_context(CLONE.db(), CLONE.path, OWNER, REPO_NAME, allow_version_mismatch=True,
+                               text_embeddings=True, code_nodes=False)
+        cls.result = build_pr_graph(7, cls.ctx)
+        cls.graph = cls.result.graph
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.ctx.close()
+        for p in cls.patches:
+            p.stop()
+
+    def expected_diff(self, index):
+        from pr_diff import decode, embeddable, file_diff
+
+        build, f = self.graph["build"], self.graph["file"]
+        path, old, status = f["filenames"][index], f["old_paths"][index], f["status"][index]
+        base = self.ctx.clone.file_at(build["base"], old or path) if status != "added" else None
+        head = self.ctx.clone.file_at(build["head"], path) if status != "removed" else None
+        return embeddable(file_diff(decode(base), decode(head)))
+
+    def test_pr_commit_and_file_nodes_carry_the_embedding_columns(self):
+        from graph_schema import node_widths
+
+        self.assertEqual(self.result.status, "built")
+        widths = {t: self.graph[t]["x"].shape[1] for t in ("pr", "commit", "file", "author")}
+        self.assertEqual(widths, {"pr": 13 + 768, "commit": 10 + 768, "file": 10 + 768, "author": 8})
+        self.assertEqual({t: w for t, w in node_widths(self.graph["build"]).items() if t in widths}, widths)
+
+    def test_no_method_or_ast_nodes(self):
+        self.assertEqual((self.graph["method"]["num_nodes"], self.graph["ast"]["num_nodes"]), (0, 0))
+
+    def test_each_file_embeds_its_own_pr_diff(self):
+        patches = self.graph["file"]["patch"]
+        for i, path in enumerate(self.graph["file"]["filenames"]):
+            with self.subTest(path=path):
+                self.assertEqual(patches[i], self.expected_diff(i))
+                self.assertIn(patches[i], self.seen["code"])
+
+    def test_a_file_edited_in_two_commits_gets_one_diff_of_both(self):
+        # c1 changed "return 3", c2 renamed B to C and changed the class line. Each stored commit row
+        # holds one of the two. The PR's own diff holds both (KNOWN_ISSUES.md issue 29).
+        patch = self.graph["file"]["patch"][self.graph["file"]["filenames"].index("C.java")]
+        self.assertIn("+class C", patch)
+        self.assertIn("return 33;", patch)
+        self.assertIn("-class B", patch)
+
+    def test_the_trunk_file_from_the_merge_commit_gets_no_node(self):
+        self.assertNotIn("F.java", self.graph["file"]["filenames"])
+        self.assertFalse(any("class F" in text for text in self.seen["code"]))
+
+    def test_the_build_record_says_what_was_embedded(self):
+        from pr_graph import TEXT_EMBEDDINGS
+
+        build = self.graph["build"]
+        self.assertEqual(build["text_embeddings"], TEXT_EMBEDDINGS)
+        self.assertEqual(build["config"]["code_nodes"], False)
+        self.assertEqual(build["missing_text"], [])
+        plain = make_context(CLONE.db(), CLONE.path, OWNER, REPO_NAME, allow_version_mismatch=True)
+        try:
+            self.assertNotEqual(build["config_digest"], plain.identity["config_digest"])
+            self.assertNotEqual(build["pipeline_digest"], plain.identity["pipeline_digest"])
+            self.assertNotIn("text_embeddings", plain.identity)
+            self.assertNotIn("text_embeddings", plain.identity["config"])
+        finally:
+            plain.close()
+
+    def test_building_twice_gives_the_same_graph(self):
+        again = build_pr_graph(7, self.ctx)
+        self.assertEqual(graph_digest(again.graph), graph_digest(self.graph))
+
+    def test_the_driver_builds_it_and_turns_off_the_weights_conversion(self):
+        out = tempfile.mkdtemp(prefix="pr_graph_text_")
+        saved = os.environ.pop("DISABLE_SAFETENSORS_CONVERSION", None)
+        try:
+            args = driver_args(out, text_embeddings=True, skip_code_nodes=True)
+            self.assertEqual(run_code_build(args, [7], client=CLONE.db().client), 0)
+            self.assertEqual(os.environ.get("DISABLE_SAFETENSORS_CONVERSION"), "1")
+            graph = pickle.loads(Path(out, "PR_7.pkl").read_bytes())
+            self.assertEqual(graph_digest(graph), graph_digest(self.graph))
+            config = json.loads(Path(out, "build_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(config["text_embeddings"], self.graph["build"]["text_embeddings"])
+            self.assertEqual(config["config"]["code_nodes"], False)
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+            os.environ.pop("DISABLE_SAFETENSORS_CONVERSION", None)
+            if saved is not None:
+                os.environ["DISABLE_SAFETENSORS_CONVERSION"] = saved
+
+
 if __name__ == "__main__":
     unittest.main()

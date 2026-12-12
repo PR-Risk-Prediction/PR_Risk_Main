@@ -38,7 +38,8 @@ from graph_schema import CODE_GRAPH_VERSION, NODE_TYPES, is_code_graph  # noqa: 
 from trained_run import TrainedRun, device_for  # noqa: E402
 
 # Things about a graph's build that must equal the run's, because they change what the features mean.
-MUST_MATCH = ("graph_version", "schema_digest", "kind_vocabulary_digest", "kind_vocabulary_size")
+# text_embeddings: a run trained with the text embedding columns cannot read graphs without them, and back.
+MUST_MATCH = ("graph_version", "schema_digest", "kind_vocabulary_digest", "kind_vocabulary_size", "text_embeddings")
 # The code that shapes graphs may have moved on since the run: worth knowing, and a real risk only if it
 # changed the features.
 SHOULD_MATCH = ("pipeline_digest", "config_digest", "git_version")

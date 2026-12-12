@@ -62,7 +62,7 @@ from pathlib import Path
 from collections import defaultdict
 
 from batching import NodeLimitBatchSampler, graph_sizes
-from code_graph_data import CODE_GRAPH_VERSION, EDGE_TYPES, LOADER_VERSION, NODE_TYPES, NODE_WIDTHS
+from code_graph_data import CODE_GRAPH_VERSION, EDGE_TYPES, LOADER_VERSION, NODE_TYPES, node_widths
 from data_utils import (
     PRGraphDataset,
     stratified_split,
@@ -733,8 +733,9 @@ def _train(args, seed=None, dataset=None):
         
     else:
         logger.info("✓ All feature dimensions are consistent")
-    if code_nodes and node_feature_dims != dict(NODE_WIDTHS):
-        raise ValueError(f"Version 6 graphs must have widths {dict(NODE_WIDTHS)}, got {node_feature_dims}")
+    if code_nodes and node_feature_dims != node_widths(build_info):
+        # The build record says whether the PR, commit and file nodes carry the 768 text embedding columns.
+        raise ValueError(f"Version 6 graphs must have widths {node_widths(build_info)}, got {node_feature_dims}")
     
     # ========================================================================
     # CREATE SPLITS (if using graph_dir)
