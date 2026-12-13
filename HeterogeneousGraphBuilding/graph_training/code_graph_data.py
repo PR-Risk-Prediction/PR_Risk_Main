@@ -17,6 +17,7 @@ graph with a clear message rather than silently skipping the token bag.
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -196,6 +197,20 @@ PER_PR_BUILD_KEYS = ("pr_number", "base", "head", "real_change", "cleaning", "mi
 def build_info_of(graph: dict) -> Dict[str, object]:
     """What a graph's build record says about the build it came from, without that PR's own details."""
     return {k: v for k, v in (graph.get("build") or {}).items() if k not in PER_PR_BUILD_KEYS}
+
+
+# Configuration entries that name the repository a build read. Builds of two repositories with the same
+# settings differ only in these, so one run may train on both.
+REPO_CONFIG_KEYS = ("repo", "collections")
+
+
+def shared_config_digest(info: dict) -> Optional[str]:
+    """Digest of a build's configuration without the entries that name its repository (None without one)."""
+    config = (info or {}).get("config")
+    if not config:
+        return None
+    shared = {k: v for k, v in config.items() if k not in REPO_CONFIG_KEYS}
+    return hashlib.sha256(repr(sorted(shared.items())).encode()).hexdigest()[:16]
 
 
 @dataclass

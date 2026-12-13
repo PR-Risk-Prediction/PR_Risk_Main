@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple, Union
 
 import numpy as np
 import torch
@@ -24,7 +24,7 @@ from torch_geometric.loader import DataLoader
 from feature_groups import apply_feature_mask, apply_normalisation
 from model_definition import HeteroGNN
 from model_util import load_checkpoint
-from run_files import choose_threshold, read_predictions
+from run_files import choose_threshold, prediction_keys, read_predictions, repo_label, spans_repos
 from token_vocabulary import TokenVocabulary
 
 VOCABULARY_FILE = "token_vocabulary.json"
@@ -62,6 +62,8 @@ class TrainedRun:
         vocabulary = self.path / VOCABULARY_FILE
         self.vocabulary: Optional[TokenVocabulary] = TokenVocabulary.load(vocabulary) if vocabulary.is_file() else None
         self.predictions = read_predictions(self.path / "predictions.csv")
+        # PR numbers repeat across repositories, so a run over several keys its PRs by (repo, pr).
+        self.multi_repo = spans_repos(self.predictions)
         val = self.predictions["val"]
         self.threshold = choose_threshold(val["label"], val["prob"])
 
@@ -85,8 +87,22 @@ class TrainedRun:
             probs.append(torch.softmax(self.model(batch), dim=1)[:, 1].cpu().numpy())
         return np.concatenate(probs) if probs else np.zeros(0)
 
-    def check(self, graphs_by_pr: Dict[int, object]) -> float:
-        """Largest difference between re-scored and stored test probabilities."""
+    def key_of(self, graph) -> Union[int, Tuple[str, int]]:
+        """How this run keys a graph (HeteroData) in check(): its PR number, or (repo, pr) over several repos."""
+        pr = int(graph.pr_number)
+        if not self.multi_repo:
+            return pr
+        return repo_label(getattr(graph, "repo_owner", None), getattr(graph, "repo_name", None)), pr
+
+    def keys(self, split: str = "test") -> List[Union[int, Tuple[str, int]]]:
+        """The keys of a split's stored predictions, in their order."""
+        return prediction_keys(self.predictions[split], self.multi_repo)
+
+    def check(self, graphs: Dict[object, object]) -> float:
+        """
+        Largest difference between re-scored and stored test probabilities. `graphs` maps each key that
+        key_of gives to its graph.
+        """
         test = self.predictions["test"]
-        probs = self.score([graphs_by_pr[int(p)] for p in test["pr"]])
+        probs = self.score([graphs[k] for k in self.keys("test")])
         return float(np.max(np.abs(probs - test["prob"]))) if len(probs) else 0.0

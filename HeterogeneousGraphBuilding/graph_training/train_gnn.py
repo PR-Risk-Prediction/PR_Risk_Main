@@ -62,7 +62,8 @@ from pathlib import Path
 from collections import defaultdict
 
 from batching import NodeLimitBatchSampler, graph_sizes
-from code_graph_data import CODE_GRAPH_VERSION, EDGE_TYPES, LOADER_VERSION, NODE_TYPES, node_widths
+from code_graph_data import (CODE_GRAPH_VERSION, EDGE_TYPES, LOADER_VERSION, NODE_TYPES, node_widths,
+                             shared_config_digest)
 from data_utils import (
     PRGraphDataset,
     stratified_split,
@@ -78,6 +79,7 @@ from feature_groups import (
 from model_definition import HeteroGNN
 from model_train import train_epoch, evaluate
 from model_util import FocalLoss, load_checkpoint
+from run_files import repo_label
 from token_vocabulary import TOKEN_NODE_TYPES, TokenVocabulary
 import model_config as cfg
 
@@ -89,6 +91,7 @@ from sklearn.metrics import (
     f1_score,
     precision_recall_curve,
     roc_curve,
+    roc_auc_score,
     average_precision_score,
 )
 
@@ -337,10 +340,56 @@ def split_by_pr_csv(dataset: PRGraphDataset, split_root: str):
 
 
 def _build_key(dataset):
-    """What folders trained together must share: the graph version and, for version 6, the build."""
+    """
+    What folders trained together must share: the graph version and, for version 6, the build. The
+    configuration is compared without the entries that name the repository, so that one run can train on
+    several repositories built the same way.
+    """
     info = getattr(dataset, "build_info", None) or {}
-    digests = ("schema_digest", "pipeline_digest", "config_digest", "versions_digest")
-    return (getattr(dataset, "graph_version", None),) + tuple(info.get(k) for k in digests)
+    return (getattr(dataset, "graph_version", None), info.get("schema_digest"), info.get("pipeline_digest"),
+            shared_config_digest(info), info.get("versions_digest"))
+
+
+def _check_unique_prs(graphs) -> None:
+    """A PR loaded twice, as when one repository's folder is given twice, would sit in its split twice."""
+    seen, repeated = set(), []
+    for g in graphs:
+        pr = _normalize_pr_number(getattr(g, "pr_number", None))
+        if pr is None:
+            continue
+        key = (_canonical_repo_key(getattr(g, "repo_name", None)), pr)
+        if key in seen:
+            repeated.append(key)
+        seen.add(key)
+    if repeated:
+        raise ValueError(f"{len(repeated)} PRs were loaded more than once, for example {repeated[:3]}. "
+                         "Give each repository's graphs once.")
+
+
+def _metrics_by_repo(details) -> dict:
+    """Test results of each repository in a run over several, beside the overall ones."""
+    repos = list(details.get("repos") or [])
+    labels, probs, preds = (np.asarray(details[k]) for k in ("labels", "probs", "preds"))
+    out = {}
+    for repo in sorted(set(repos)):
+        rows = np.array([r == repo for r in repos])
+        y = labels[rows]
+        both = len(np.unique(y)) > 1
+        out[repo] = {
+            "n": int(rows.sum()), "buggy": int(y.sum()),
+            "auc": float(roc_auc_score(y, probs[rows])) if both else None,
+            "average_precision": float(average_precision_score(y, probs[rows])) if both else None,
+            "f1": float(f1_score(y, preds[rows], pos_label=1, zero_division=0)),
+        }
+    return out
+
+
+def _repo_counts(graphs) -> dict:
+    """Graphs per repository, for the run record."""
+    counts = defaultdict(int)
+    for g in graphs:
+        counts[repo_label(getattr(g, "repo_owner", None), getattr(g, "repo_name", None))] += 1
+    return dict(sorted(counts.items()))
 
 
 def load_dataset_from_dirs(dir_string, args):
@@ -393,6 +442,7 @@ def load_dataset_from_dirs(dir_string, args):
             dataset_ref = temp_dataset
             
     if dataset_ref:
+        _check_unique_prs(all_graphs)
         dataset_ref.graphs = all_graphs
         return dataset_ref
     return None
@@ -548,14 +598,18 @@ def _git_sha() -> str | None:
 
 
 def _write_predictions(path, split_name, details, mode="a"):
-    """One row per PR, so every study metric can be recomputed later from this file."""
+    """
+    One row per PR, so every study metric can be recomputed later from this file. PR numbers repeat across
+    repositories, so the last column names each row's repository (owner/name).
+    """
     new_file = not os.path.exists(path) or mode == "w"
+    repos = details.get("repos") or [""] * len(details["pr_numbers"])
     with open(path, mode, newline="") as f:
         writer = csv.writer(f)
         if new_file:
-            writer.writerow(["split", "pr_number", "label", "prob_buggy"])
-        for pr, label, prob in zip(details["pr_numbers"], details["labels"], details["probs"]):
-            writer.writerow([split_name, pr, int(label), f"{float(prob):.6f}"])
+            writer.writerow(["split", "pr_number", "label", "prob_buggy", "repo"])
+        for pr, label, prob, repo in zip(details["pr_numbers"], details["labels"], details["probs"], repos):
+            writer.writerow([split_name, pr, int(label), f"{float(prob):.6f}", repo])
 
 
 def parse_relation_aggr(text: str | None) -> dict[str, str]:
@@ -1209,7 +1263,10 @@ def _train(args, seed=None, dataset=None):
         "test": {k: float(test_metrics[k]) for k in ("accuracy", "precision", "recall", "f1", "auc")},
         "test_average_precision": None if avg_precision is None else float(avg_precision),
         "seconds": round(time.time() - started, 1),
+        "repos": _repo_counts(list(train_data) + list(val_data) + list(test_data)),
     }
+    if len(run_record["repos"]) > 1:
+        run_record["test_by_repo"] = _metrics_by_repo(test_metrics)
     if code_nodes:
         run_record.update({
             "graph_version": CODE_GRAPH_VERSION,

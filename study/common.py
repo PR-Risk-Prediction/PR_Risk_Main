@@ -22,6 +22,7 @@ REPO = Path(__file__).resolve().parents[1]
 STUDY = REPO / "study"
 SPLIT_ROOT = STUDY / "splits"                    # --pr_split_dir for train_gnn.py
 KAFKA_SPLIT = SPLIT_ROOT / "apache_kafka"         # train.csv, val.csv, test.csv
+PRRISK_SPLIT_ROOT = STUDY / "splits_prrisk"      # one split per prrisk_* repository (Stage 3 CF study)
 DATA = STUDY / "data"                             # small tables, committed
 OUTPUTS = STUDY / "outputs"                       # run outputs, not committed
 GRAPHS = STUDY / "graphs"                         # graph pickles, not committed

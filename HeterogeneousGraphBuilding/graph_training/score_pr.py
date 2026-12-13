@@ -33,16 +33,18 @@ for folder in (PACKAGE, PACKAGE / "graph_building"):
     if str(folder) not in sys.path:
         sys.path.append(str(folder))                    # appended: never shadows a module of this folder
 
-from code_graph_data import build_info_of, code_graph_to_hetero_data  # noqa: E402
+from code_graph_data import build_info_of, code_graph_to_hetero_data, shared_config_digest  # noqa: E402
 from graph_schema import CODE_GRAPH_VERSION, NODE_TYPES, is_code_graph  # noqa: E402
+from run_files import repo_label  # noqa: E402
 from trained_run import TrainedRun, device_for  # noqa: E402
 
 # Things about a graph's build that must equal the run's, because they change what the features mean.
 # text_embeddings: a run trained with the text embedding columns cannot read graphs without them, and back.
 MUST_MATCH = ("graph_version", "schema_digest", "kind_vocabulary_digest", "kind_vocabulary_size", "text_embeddings")
 # The code that shapes graphs may have moved on since the run: worth knowing, and a real risk only if it
-# changed the features.
-SHOULD_MATCH = ("pipeline_digest", "config_digest", "git_version")
+# changed the features. The configuration is compared without the entries that name the repository, since a
+# run may have trained on several repositories.
+SHOULD_MATCH = ("pipeline_digest", "git_version")
 
 
 class Mismatch(Exception):
@@ -66,8 +68,12 @@ def compare_builds(run_info: dict, graph_info: dict) -> List[str]:
             problems.append(f"{package}: run {ours.get(package)!r}, graph {theirs.get(package)!r}")
     if problems:
         raise Mismatch("the run's graphs were built differently: " + "; ".join(problems))
-    return [f"{k} differs from the run's (run {run_info.get(k)!r}, graph {graph_info.get(k)!r})"
-            for k in SHOULD_MATCH if run_info.get(k) != graph_info.get(k)]
+    warnings = [f"{k} differs from the run's (run {run_info.get(k)!r}, graph {graph_info.get(k)!r})"
+                for k in SHOULD_MATCH if run_info.get(k) != graph_info.get(k)]
+    ours, theirs = shared_config_digest(run_info), shared_config_digest(graph_info)
+    if ours != theirs:
+        warnings.append(f"the build configuration differs from the run's (run {ours!r}, graph {theirs!r})")
+    return warnings
 
 
 def build_graph(args, run_info: dict):
@@ -83,6 +89,9 @@ def build_graph(args, run_info: dict):
         db = client[args.db_name]
         added = added_files_flag(run_info)
         kwargs = {} if added is None else {"ast_nodes_for_added_files": bool(added)}
+        # A run on the code-embedding graphs (Stage 3) is scored on a graph built the same way.
+        kwargs["text_embeddings"] = bool(run_info.get("text_embeddings"))
+        kwargs["code_nodes"] = (run_info.get("config") or {}).get("code_nodes", True)
         ctx = make_context(db, args.repo_path, args.repo_owner, args.repo_name,
                            allow_version_mismatch=args.allow_version_mismatch, **kwargs)
         try:
@@ -130,7 +139,10 @@ def score(args) -> tuple:
     stored = {}
     for split in ("val", "test"):
         prediction = run.predictions.get(split)
-        where = [] if prediction is None else [i for i, n in enumerate(prediction["pr"]) if n == base["pr_number"]]
+        repo = repo_label(graph.get("repo_owner"), graph.get("repo_name"))
+        keys = [] if prediction is None else run.keys(split)
+        key = (repo, base["pr_number"]) if run.multi_repo else base["pr_number"]
+        where = [i for i, k in enumerate(keys) if k == key]
         if where:
             value = float(prediction["prob"][where[0]])
             stored = {"split": split, "stored_probability": value, "difference": abs(probability - value)}
