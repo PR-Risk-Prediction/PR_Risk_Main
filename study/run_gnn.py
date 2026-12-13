@@ -109,8 +109,9 @@ BASE_ARGS = {
         "--deterministic": None,
     },
     # The method and ast stores of E graphs are empty. Dropping them, with the method tokens, gives the model
-    # the seniors' B shape: PR, commit, file and author nodes only.
-    "E": {"--drop_groups": "method,ast,identifiers", "--deterministic": None},
+    # the seniors' B shape: PR, commit, file and author nodes only. Their readout is pr_only, which training
+    # would not choose by itself for version 6 graphs (model_config.CODE_READOUT).
+    "E": {"--drop_groups": "method,ast,identifiers", "--readout": "pr_only", "--deterministic": None},
 }
 BASE_ARGS["E_kafka"] = BASE_ARGS["E"]
 # Options whose values a setting adds to the base value, instead of replacing it.

@@ -89,6 +89,7 @@ class ConfigE(unittest.TestCase):
         for config in ("E", "E_kafka"):
             args = run_gnn.run_args(config, "full")
             self.assertEqual(args[args.index("--drop_groups") + 1], "method,ast,identifiers")
+            self.assertEqual(args[args.index("--readout") + 1], "pr_only")      # the seniors' readout
             self.assertEqual(args.count("--deterministic"), 1)
 
     def test_a_setting_adds_its_groups_to_the_dropped_ones(self):
