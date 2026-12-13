@@ -1,5 +1,0 @@
-bertopic==0.17.4
-sentence-transformers>=5.0,<6
-pandas>=2.2,<4
-scikit-learn>=1.6,<2
-

@@ -267,10 +267,10 @@ mongodb_backups/
 /Risk Taxonomy/review/candidates/
 /Risk Taxonomy/method_inputs/
 /Risk Taxonomy/outputs/
-/Risk Taxonomy/bertopic_test_round/input/
-/Risk Taxonomy/bertopic_test_round/outputs/
-/Risk Taxonomy/bertopic_test_round/.cache/
-/Risk Taxonomy/bertopic_test_round/.venv/
+/Risk Taxonomy/methods/**/.venv/
+/Risk Taxonomy/methods/**/.cache/
+/Risk Taxonomy/methods/**/outputs/
+/Risk Taxonomy/methods/**/official_repo/
 /.taxonomy-staging-*/
 
 # NOTE: deliberately NOT ignoring *.csv wholesale. The previous project did,

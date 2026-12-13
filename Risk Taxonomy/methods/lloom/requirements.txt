@@ -1,0 +1,5 @@
+text_lloom==0.8.2.1
+pandas>=2.2,<3
+python-dotenv>=1.0,<2
+PyYAML>=6.0,<7
+tqdm>=4.66,<5

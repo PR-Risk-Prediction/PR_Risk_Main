@@ -10,7 +10,7 @@ Dataset storage: [Google Drive — Taxonomy Dataset](https://drive.google.com/dr
 
 Repository-level counts: [local report](REPOSITORY_PR_COVERAGE_REPORT.md) · [Google Drive copy](https://docs.google.com/document/d/1pZRNiksoDRz69Y8_XAr5Xps11UYFkE-S/edit)
 
-**Actual episode dataset:** download [`prrt-20261125-v0.2.0-core.zip`](https://drive.google.com/file/d/1Xvo5zeNfs_CfX-pCemiCbd1hCuL0wHBf/view), extract it, and open `Risk Taxonomy/data/prrt-20261125-v0.2.0/episodes.jsonl`. This file contains the 13,410 provisional episodes. A smaller modeling-only view is at `Risk Taxonomy/review/candidates/prrt-20261125-v0.2.0/documents.pending_review.jsonl` inside the same ZIP.
+**Actual episode dataset:** download [`prrt-20261125-v0.2.0-core.zip`](https://drive.google.com/file/d/1Xvo5zeNfs_CfX-pCemiCbd1hCuL0wHBf/view), extract it, and open `data/prrt-20261125-v0.2.0/episodes.jsonl`. This file contains the 13,410 provisional episodes and is the single canonical episode input; the former derived `documents.pending_review.jsonl` convenience copy was removed from the cleaned package.
 
 This document explains the complete risk-taxonomy dataset process: the research goal, source data, extraction and filtering rules, Jira–PR linking, episode construction, text cleaning, splitting, review workflow, validation, every generated dataset file, current limitations, and the data that should be used for taxonomy discovery and later PR-risk prediction.
 
@@ -552,7 +552,8 @@ Repository: Risk Taxonomy/
 ├── README.md               # Complete process documentation
 ├── DATASET_LOCATION.md     # Current Drive package and version
 ├── config/                 # Dataset, project, workflow, and schema definitions
-└── scripts/                # Reproducible extraction and validation code
+├── scripts/                # Reproducible extraction and validation code
+└── methods/                # Four separate taxonomy-method implementations
 
 Google Drive: Taxonomy Dataset/
 ├── README.md
@@ -619,9 +620,9 @@ Directory: `review/candidates/prrt-20261125-v0.2.0/`
 | File | What it contains | How to use it |
 |---|---|---|
 | `full_link_review.csv` | All 23,235 eligible relationships with Jira/PR excerpts, link evidence, screen reasons, and blank human decision fields | Main complete human-review worklist |
-| `full_link_review.README.md` | Short instructions for completing the full review | Read before editing the worklist |
-| `documents.pending_review.jsonl` | The 13,410 provisional model documents with episode ID, group, provisional split, review state, and `model_text` | Inspect candidate text; do not use as frozen method input |
 | `.generated_by_prrt` | Generated-directory safety marker | Not research data |
+
+The package no longer duplicates review instructions or a second modeling view here. Review instructions are maintained in this document, and all episode text remains available in canonical `episodes.jsonl`.
 
 The final five editable columns in `full_link_review.csv` are:
 
@@ -633,18 +634,9 @@ The final five editable columns in `full_link_review.csv` are:
 
 Do not alter `link_id`, `episode_id`, source identities, or evidence columns.
 
-### 8.4 Method-input directory
+### 8.4 Method inputs
 
-Directory: `method_inputs/prrt-20261125-v0.2.0/`
-
-| Directory | Current contents | Intended final contents |
-|---|---|---|
-| `bertopic/` | Review-gate README only | Accepted episode IDs and shared text for embeddings/clustering |
-| `llm_itl/` | Review-gate README only | Accepted episode IDs and consistent token/text representation |
-| `lloom/` | Review-gate README only | Accepted episode text and stable document identifiers |
-| `topicgpt/` | Review-gate README only | Accepted episode text and stable document identifiers |
-
-These folders are deliberately empty of model inputs. Generating method-specific documents before human review would allow unverified links into the taxonomy experiment.
+Empty method-input placeholder directories and their repeated README files were removed from the cleaned archive. All four runners consume the same canonical `episodes.jsonl` through their shared loader. After human review, accepted method inputs must be generated from the frozen accepted episode IDs rather than stored as four duplicated copies.
 
 ### 8.5 Report directory
 
@@ -654,8 +646,9 @@ Directory: `reports/prrt-20261125-v0.2.0/`
 |---|---|
 | `validation_report.json` | Machine-readable result of all 28 checks, counts, warnings, and final `passed_with_review_gate` status |
 | `data_quality_summary.csv` | Project-level candidate-link and episode counts |
-| `preparation_report.md` | Copy of the human-readable build report |
 | `.generated_by_prrt` | Generated-directory safety marker |
+
+The duplicate report-level `preparation_report.md` was removed. Its canonical copy remains under `data/prrt-20261125-v0.2.0/`.
 
 ### 8.6 Drive delivery files
 
@@ -670,6 +663,8 @@ The clean Drive folder intentionally contains only five items:
 | `ARCHIVE_SHA256SUMS.txt` | Yes | Verifies that the two ZIP archives were downloaded without corruption or accidental modification |
 
 The previously visible standalone `data_inventory.csv`, `dataset_manifest.json`, `preparation_report.md`, and `validation_report.json` were convenience duplicates of files already present in the core ZIP. They were moved to Drive Trash on 30 November 2026 to keep the result folder clean. They remain recoverable from Trash, and their canonical packaged copies were not removed.
+
+On 1 December 2026, the core archive received a packaging-only cleanup. Redundant internal README files, the empty `method_inputs/` placeholder tree, the derived `documents.pending_review.jsonl` view, and the duplicate report-level preparation report were removed. Canonical episode, link, review, split, exclusion, manifest, validation, schema, configuration, and script files were retained. The raw-snapshot archive was already minimal and was left unchanged.
 
 The core ZIP is the primary deliverable. After extraction, JSONL and CSV files inside it are authoritative; the Markdown files explain how to interpret them.
 
@@ -911,6 +906,8 @@ This separation follows the logic of just-in-time quality assurance research: ch
 
 ## Section 13 — Inputs for the four taxonomy-discovery methods
 
+The runnable implementations and a common step-by-step guide are in [`methods/README.md`](methods/README.md). Each method has its own folder, setup file, runner, requirements, detailed instructions, and ignored output directory. The old BERTopic-only test folder was removed when these four implementations replaced it.
+
 ### 13.1 Shared input contract
 
 The canonical input is not the full MongoDB export and not `jira_pr_links.jsonl`. It is the set of **accepted episodes** after human review. Each method receives one document per episode:
@@ -923,7 +920,7 @@ split        discovery, development, or held_out_evaluation
 
 Project, issue key, PR number, link strength, reviewer decision, and SZZ metadata remain available for audit and analysis, but they must not be inserted as ordinary topic-bearing words.
 
-At the present review gate, `documents.pending_review.jsonl` may be used only for a clearly labeled engineering test. The final experiment must regenerate method inputs from accepted episodes after the reviewed dataset is frozen.
+At the present review gate, canonical `episodes.jsonl` may be used only for a clearly labeled engineering test with the runner's explicit pending-review override. The final experiment must regenerate method inputs from accepted episodes after the reviewed dataset is frozen.
 
 Every method must receive:
 
