@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Dict, Optional
 
 import numpy as np
 
@@ -85,6 +85,22 @@ FILE_FLAG_COLUMNS = {"is_test": 2, "is_config": 3, "is_source": 4}
 TYPE_TOKEN_PREFIX = "t:"
 # Each span is (start_line, end_line, start_byte, end_byte), with -1 for a side that does not exist.
 SPAN_FIELDS = ("start_line", "end_line", "start_byte", "end_byte")
+
+# Text embeddings (Stage 3 CF study). A build with --text-embeddings appends the seniors' 768-wide CodeBERT
+# vector to every PR, commit and file node, after its numeric columns. These widths stay out of
+# schema_digest(): graphs without embeddings keep the digest they were built with, and the build record
+# says when the extra columns are there (node_widths).
+TEXT_EMBEDDING_DIM = 768
+EMBEDDED_NODE_TYPES = ("pr", "commit", "file")
+
+
+def node_widths(build: Optional[dict] = None) -> Dict[str, int]:
+    """The feature width of each node type in a version 6 graph with this build record."""
+    widths = dict(NODE_WIDTHS)
+    if build and build.get("text_embeddings"):
+        for node_type in EMBEDDED_NODE_TYPES:
+            widths[node_type] += TEXT_EMBEDDING_DIM
+    return widths
 
 
 def is_code_graph(graph: Any) -> bool:

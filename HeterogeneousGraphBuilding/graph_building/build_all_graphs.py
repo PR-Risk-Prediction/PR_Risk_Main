@@ -767,6 +767,13 @@ def main():
     code.add_argument('--allow-version-mismatch', action='store_true', default=False,
                       help='Build even if lizard or tree-sitter differ from requirements-graph.txt '
                            '(the versions are recorded in every graph)')
+    code.add_argument('--text-embeddings', action='store_true', default=False,
+                      help='With --code-nodes: add the seniors\' CodeBERT embeddings to the PR, commit and file '
+                           'nodes. The code text is each file\'s own PR diff from the clone (base to head), '
+                           'not one commit\'s stored patch. Uses the GPU when there is one')
+    code.add_argument('--skip-code-nodes', action='store_true', default=False,
+                      help='With --code-nodes: build from the real change but leave the method and ast '
+                           'stores empty (the model without the new nodes)')
     code.add_argument('--summarise', action='store_true', default=False,
                       help='Only summarise an existing version 6 build in --output-dir '
                            '(build_summary.json and build_summary.md)')

@@ -452,6 +452,39 @@ and three-ranker baseline results. They clearly mark the counterfactual ranker, 
 attrition tables, Camel confirmation and final package as pending. The interim report is not the
 Stage 2 completion artifact.
 
+### Stage 3: the code-embedding model without the new nodes (config E)
+
+The CF study explains the seniors' code-embedding model (configuration B's encoders) without the Stage 2
+method and ast nodes and without sibling PRs. Its graphs come from each PR's real change, and each file
+embeds the PR's own diff from base to head, so the corrections of S4 and KNOWN_ISSUES issue 29 hold.
+`E` is the whole dataset: six repositories of the `prrisk_*` corpus. `E_kafka` is Kafka alone, from the
+corpus and frozen split of Stages 1 and 2, used to develop the CF methods.
+
+The build needs CodeBERT (`microsoft/codebert-base`, downloaded once into the Hugging Face cache) and
+about 3.3 GB of free memory with a GPU. `E_kafka` on the laptop, from `HeterogeneousGraphBuilding/graph_building`:
+
+```
+python build_all_graphs.py --db-name prism_kafka_test --repo-owner apache --repo-name kafka --output-dir ../../study/graphs/kafka_E --no-save-to-mongo --work-db-name prrisk_study --pr-list ../../study/data/kafka_prs.csv --code-nodes --text-embeddings --skip-code-nodes --repo-path ../../repos/kafka_repo
+```
+
+Then `python study/run_gnn.py --config E_kafka --seeds 42` from the repository root.
+
+`E` on the server needs, for each repository, the PR refs in its clone, its split and its graphs. The
+work database is separate from the laptop corpus's, because it caches an author index per repository.
+From the repository root, for `r` in `kafka camel flink beam hbase hadoop`:
+
+```
+python tools/fetch_pr_refs.py --repo-path repos/${r}_repo --db-name prrisk_$r --collection PRs_With_Files_apache_$r
+python study/s0_freeze_split.py --db-name prrisk_$r --repo-owner apache --repo-name $r --split-root study/splits_prrisk
+cd HeterogeneousGraphBuilding/graph_building
+python build_all_graphs.py --db-name prrisk_$r --repo-owner apache --repo-name $r --output-dir ../../study/graphs/prrisk_E/apache_$r --no-save-to-mongo --work-db-name prrisk_e_work --pr-list ../../study/splits_prrisk/apache_$r/prs.csv --code-nodes --text-embeddings --skip-code-nodes --repo-path ../../repos/${r}_repo
+cd ../..
+```
+
+Then `python study/run_gnn.py --config E`. One run trains on all six repositories. PR numbers repeat
+across repositories, so `predictions.csv` names each row's repository in a `repo` column, and `run.json`
+gives the test results of each repository under `test_by_repo`.
+
 ### Timing
 
 | Step | Where | Time |

@@ -41,6 +41,8 @@ DEFAULT_CODE_GRAPHS_DIR = REPO_ROOT / "graphs"
 SUMMARY = "build_summary.jsonl"
 UNSUPPORTED = ("--code-nodes builds the inherited part as model A does: no text or code embeddings, "
                "no sibling PRs and no import edges. Leave out {flag}.")
+EMBEDDINGS_HINT = ("--use-embeddings embeds each commit's stored patch. With --code-nodes use --text-embeddings, "
+                   "which embeds each file's own PR diff from the clone.")
 LARGE_GRAPH_NODES = 100_000
 PICKLE_PROTOCOL = 4          # readable by every Python 3 the training server may run
 # A PR's graph is reused only if it was built with the same version, code, configuration and tools.
@@ -102,7 +104,9 @@ def _init_worker(config: dict) -> None:
     _WORKER["ctx"] = make_context(db, config["repo_path"], config["repo_owner"], config["repo_name"],
                                   allow_version_mismatch=config["allow_version_mismatch"],
                                   names=CollectionNames(**config["names"]),
-                                  use_file_file_edges=config["use_file_file_edges"])
+                                  use_file_file_edges=config["use_file_file_edges"],
+                                  text_embeddings=config.get("text_embeddings", False),
+                                  code_nodes=config.get("code_nodes", True))
     _WORKER["output_dir"] = Path(config["output_dir"])
     _WORKER["expected"] = config["expected"]
 
@@ -240,7 +244,11 @@ def run_code_build(args, pr_list: Optional[List[int]], client=None) -> int:
         return summarise(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    for flag, used in (("--use-embeddings", args.use_embeddings), ("--use-imports", args.use_imports),
+    if args.use_embeddings:
+        raise SystemExit(EMBEDDINGS_HINT)
+    text_embeddings = bool(getattr(args, "text_embeddings", False))
+    code_nodes = not getattr(args, "skip_code_nodes", False)
+    for flag, used in (("--use-imports", args.use_imports),
                        ("--disable-file-code-embedding", args.disable_file_code_embedding),
                        ("--n-similar-prs", args.n_similar_prs > 0)):
         if used:
@@ -248,6 +256,12 @@ def run_code_build(args, pr_list: Optional[List[int]], client=None) -> int:
     if not args.repo_path:
         raise SystemExit("--code-nodes needs --repo-path: a local clone with the PR heads under refs/prrisk/pr/<n> "
                          "(tools/fetch_pr_refs.py).")
+    if text_embeddings:
+        # CodeBERT is published with .bin weights only. After loading them, transformers starts a thread that
+        # downloads a converted copy for next time. The thread is not a daemon, so when that download stalls the
+        # finished build never exits (seen on the laptop: 25 minutes at 0 bytes). The .bin weights are used
+        # either way. Workers inherit the setting.
+        os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "1")
 
     from pr_graph import make_context
 
@@ -262,7 +276,8 @@ def run_code_build(args, pr_list: Optional[List[int]], client=None) -> int:
     db = client[args.db_name]
     ctx = make_context(db, args.repo_path, args.repo_owner, args.repo_name,
                        allow_version_mismatch=args.allow_version_mismatch,
-                       use_file_file_edges=args.use_file_file_edges)
+                       use_file_file_edges=args.use_file_file_edges,
+                       text_embeddings=text_embeddings, code_nodes=code_nodes)
     identity = ctx.identity
     index = _index_collection(client, args) if args.save_to_mongo else None
 
@@ -276,6 +291,8 @@ def run_code_build(args, pr_list: Optional[List[int]], client=None) -> int:
     todo = [n for n in numbers if not (args.skip_existing and _is_done(summary_rows.get(n), identity, output_dir))]
     logger.info("version 6 build: %d PRs, %d already done, output %s", len(numbers), len(numbers) - len(todo),
                 output_dir)
+    logger.info("text embeddings: %s, method and ast nodes: %s", "yes" if text_embeddings else "no",
+                "yes" if code_nodes else "no (empty stores)")
     logger.info("pipeline %s, configuration %s, versions %s", identity["pipeline_digest"],
                 identity["config_digest"], identity["versions"])
 
@@ -283,6 +300,7 @@ def run_code_build(args, pr_list: Optional[List[int]], client=None) -> int:
               "repo_owner": args.repo_owner, "repo_name": args.repo_name,
               "allow_version_mismatch": args.allow_version_mismatch, "names": ctx.names.as_dict(),
               "use_file_file_edges": args.use_file_file_edges, "output_dir": str(output_dir),
+              "text_embeddings": text_embeddings, "code_nodes": code_nodes,
               "expected": {k: identity.get(k) for k in SAME_BUILD}}
     counts: Counter = Counter()
     started = time.time()

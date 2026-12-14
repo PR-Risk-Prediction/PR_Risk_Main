@@ -181,20 +181,28 @@ class CleanedDocuments:
     stats: Dict[str, int] = field(default_factory=dict)
 
 
-def file_row(f) -> dict:
-    """A PR-level file row for one real-change file, shaped like the stored rows. No patch."""
+def file_row(f, patch: Optional[str] = None) -> dict:
+    """
+    A PR-level file row for one real-change file, shaped like the stored rows. It carries a patch only
+    when the build embeds code: then `patch` is the PR's own diff of the file (pr_diff.file_diff), not
+    one commit's (KNOWN_ISSUES.md issue 29).
+    """
     row = {"filename": f.path, "status": f.status, "additions": int(f.additions),
            "deletions": int(f.deletions), "changes": int(f.additions) + int(f.deletions)}
     if f.old_path:
         row["previous_filename"] = f.old_path
+    if patch is not None:
+        row["patch"] = patch
     return row
 
 
 def clean_pr_documents(raw: dict, changed: Sequence, merges: Iterable[str],
-                       renames: Iterable[Tuple[str, str]]) -> CleanedDocuments:
+                       renames: Iterable[Tuple[str, str]],
+                       patches: Optional[Dict[str, str]] = None) -> CleanedDocuments:
     """
     The PRs_With_Files document with the file list of the real change and merge commits trimmed to it.
-    The input document is not modified.
+    The input document is not modified. With `patches` (path to the PR's own diff of that file), each
+    file row carries its diff for the code embedding.
     """
     merges = set(merges)
     renames = list(renames)
@@ -221,7 +229,8 @@ def clean_pr_documents(raw: dict, changed: Sequence, merges: Iterable[str],
             if name in real_names:
                 linked.add(aliases.get(name, name))
 
-    cleaned = {**raw, "commits": commits, "files": [file_row(f) for f in changed]}
+    cleaned = {**raw, "commits": commits,
+               "files": [file_row(f, None if patches is None else patches.get(f.path, "")) for f in changed]}
     stats = {
         "files": len(changed),
         "merge_commits": merge_commits,
