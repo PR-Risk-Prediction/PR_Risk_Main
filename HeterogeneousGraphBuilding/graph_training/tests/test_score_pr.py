@@ -97,6 +97,17 @@ class CompareBuilds(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("pipeline_digest", warnings[0])
 
+    def test_another_repository_built_the_same_way_passes(self):
+        other = {**RUN_INFO, "config_digest": "c2",
+                 "config": {**RUN_INFO["config"], "repo": "apache/camel", "collections": {"ml": "ML_Features_apache_camel"}}}
+        self.assertEqual(score_pr.compare_builds(RUN_INFO, other), [])
+
+    def test_other_build_settings_are_a_warning(self):
+        other = {**RUN_INFO, "config": {**RUN_INFO["config"], "use_file_file_edges": False}}
+        warnings = score_pr.compare_builds(RUN_INFO, other)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("configuration", warnings[0])
+
     def test_what_changes_the_features_is_refused(self):
         changes = ({"schema_digest": "x"}, {"graph_version": "7"}, {"versions": {"lizard": "1.24.0"}},
                    {"config": {"ast_nodes_for_added_files": True}}, {"kind_vocabulary_digest": "x"})

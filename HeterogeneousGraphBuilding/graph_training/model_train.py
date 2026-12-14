@@ -23,6 +23,8 @@ from sklearn.metrics import (
 from torch_geometric.loader import DataLoader
 from tqdm import tqdm
 
+from run_files import repo_label
+
 logger = logging.getLogger(__name__)
 
 
@@ -100,6 +102,7 @@ def evaluate(
     all_labels = []
     all_probs = []
     all_pr_numbers = []
+    all_repos = []
 
     for batch in tqdm(loader, desc="Evaluating", leave=False):
         batch = batch.to(device)
@@ -135,6 +138,12 @@ def evaluate(
             target = target[:min_n]
         pr_numbers = list(pr_numbers)[: target.size(0)]
         all_pr_numbers.extend(pr_numbers)
+        # PR numbers repeat across repositories, so each row also names its repository.
+        n = target.size(0)
+        owners, names = getattr(batch, "repo_owner", None), getattr(batch, "repo_name", None)
+        owners = list(owners) if isinstance(owners, (list, tuple)) else [owners] * n
+        names = list(names) if isinstance(names, (list, tuple)) else [names] * n
+        all_repos.extend(repo_label(o, r) for o, r in zip(owners[:n], names[:n]))
 
         loss = criterion(logits, target)
         total_loss += loss.item()
@@ -180,6 +189,7 @@ def evaluate(
         metrics.update(
             {
                 "pr_numbers": all_pr_numbers,
+                "repos": all_repos,
                 "labels": labels_np,
                 "preds": preds_np,
                 "probs": probs_np,

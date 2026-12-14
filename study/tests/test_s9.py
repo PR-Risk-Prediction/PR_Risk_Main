@@ -32,7 +32,8 @@ def quiet(fn, *args):
 class Settings(unittest.TestCase):
     def test_every_setting_gets_the_base_options_once(self):
         lines = dry_run("S9")
-        self.assertEqual(len(lines), len(run_gnn.SETTINGS["S9"]))
+        defaults = [name for name in run_gnn.SETTINGS["S9"] if not name.startswith("C_arch_")]
+        self.assertEqual(len(lines), len(defaults))
         for line in lines:
             parts = line.split()
             for option in run_gnn.BASE_ARGS["S9"]:
@@ -46,12 +47,28 @@ class Settings(unittest.TestCase):
             return args[args.index(name) + 1]
 
         self.assertEqual(option("D", "--readout"), "per_type")
+        self.assertEqual(option("C_pr_node", "--readout"), "pr_only")
         self.assertEqual(option("D_pr_node", "--readout"), "pr_only")
         self.assertEqual(option("D", "--relation_aggr"), "in_method=max")
         self.assertEqual(option("D_mean", "--relation_aggr"), "in_method=mean")
         self.assertEqual(option("D_no_ast", "--drop_groups"), "ast")
         self.assertEqual(option("C", "--drop_groups"), "process")
+        self.assertEqual(option("C_pr_node", "--drop_groups"), "process")
         self.assertEqual(option("B", "--keep_groups"), "process,size")
+        self.assertEqual(option("C_arch_ast_mean_L2", "--ast_pool"), "mean")
+        self.assertEqual(option("C_arch_ast_max_L3", "--ast_pool"), "max")
+        self.assertEqual(option("C_arch_ast_max_L3", "--num_layers"), "3")
+        self.assertEqual(option("C_arch_no_ast_L2", "--drop_groups"), "process,ast")
+
+    def test_c_readout_comparison_changes_only_the_readout(self):
+        per_type = run_gnn.run_args("S9", "C")
+        pr_only = run_gnn.run_args("S9", "C_pr_node")
+
+        def without_readout(args):
+            index = args.index("--readout")
+            return args[:index] + args[index + 2:]
+
+        self.assertEqual(without_readout(per_type), without_readout(pr_only))
 
     def test_stage_1_configurations_get_no_base_options(self):
         for config in ("A", "B"):
@@ -65,12 +82,44 @@ class Settings(unittest.TestCase):
             self.assertTrue(after == len(args) or args[after].startswith("--"), "a switch takes no value")
 
 
+class ConfigE(unittest.TestCase):
+    """The Stage 3 configurations: the seniors' code-embedding model without the new nodes."""
+
+    def test_method_ast_and_identifiers_are_always_dropped(self):
+        for config in ("E", "E_kafka"):
+            args = run_gnn.run_args(config, "full")
+            self.assertEqual(args[args.index("--drop_groups") + 1], "method,ast,identifiers")
+            self.assertEqual(args[args.index("--readout") + 1], "pr_only")      # the seniors' readout
+            self.assertEqual(args.count("--deterministic"), 1)
+
+    def test_a_setting_adds_its_groups_to_the_dropped_ones(self):
+        args = run_gnn.run_args("E", "drop:process")
+        self.assertEqual(args.count("--drop_groups"), 1)
+        self.assertEqual(args[args.index("--drop_groups") + 1], "method,ast,identifiers,process")
+
+    def test_s9_settings_still_replace_their_groups(self):
+        args = run_gnn.run_args("S9", "C")
+        self.assertEqual(args[args.index("--drop_groups") + 1], "process")
+
+    def test_the_kafka_dev_model_uses_the_frozen_split(self):
+        [line] = dry_run("E_kafka")
+        self.assertIn("<repo>/study/graphs/kafka_E ", line)
+        self.assertIn("--pr_split_dir <repo>/study/splits ", line)
+        self.assertIn("kafka_E.pkl", line)
+
+    def test_the_whole_dataset_reads_one_folder_of_repositories(self):
+        [line] = dry_run("E")
+        self.assertIn("<repo>/study/graphs/prrisk_E ", line)
+        self.assertIn("--pr_split_dir <repo>/study/splits_prrisk ", line)
+
+
 class Stage1Evaluation(unittest.TestCase):
     def test_version_6_runs_never_enter_the_stage_1_evaluation(self):
         """They miss one test PR, and evaluate.py scores every run on the PRs all runs share."""
         import evaluate
         root = Path(tempfile.mkdtemp(prefix="evaluate_"))
-        for family, model in (("gnn", "A"), ("gnn", "B"), ("gnn", "S9"), ("tabular", "xgb")):
+        for family, model in (("gnn", "A"), ("gnn", "B"), ("gnn", "S9"), ("gnn", "E"), ("gnn", "E_kafka"),
+                              ("tabular", "xgb")):
             folder = root / family / model / "full" / "seed42"
             folder.mkdir(parents=True)
             (folder / "predictions.csv").write_text("split,pr_number,label,prob_buggy\ntest,1,0,0.5\n")

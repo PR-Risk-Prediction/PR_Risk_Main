@@ -43,6 +43,7 @@ class TrainRun(TrainingFixture):
             "C": ("--drop_groups", "process"),
             "A": ("--keep_groups", "size"),
             "D_pr_node": ("--readout", "pr_only"),
+            "C_arch_ast_mean_L3": ("--drop_groups", "process", "--ast_pool", "mean", "--num_layers", "3"),
         }
         for name, options in settings.items():
             with self.subTest(setting=name):
@@ -52,6 +53,10 @@ class TrainRun(TrainingFixture):
                 self.assertEqual(record["graph_version"], CODE_GRAPH_VERSION)
                 self.assertEqual(record["model_config"], run.model.config)
                 self.assertEqual(record["args"]["readout"], "pr_only" if name == "D_pr_node" else "per_type")
+                self.assertEqual(record["model_config"]["ast_pool"],
+                                 "mean" if name == "C_arch_ast_mean_L3" else "both")
+                self.assertEqual(record["model_config"]["num_layers"],
+                                 3 if name == "C_arch_ast_mean_L3" else 2)
                 self.assertGreaterEqual(record["batches_per_epoch"], 1)
                 self.assertEqual(len(record["epoch_seconds"]), 2)
                 dims = record["model_config"]["node_feature_dims"]

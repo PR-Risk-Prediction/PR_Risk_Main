@@ -1,0 +1,294 @@
+<!-- ================================================================ COVER -->
+<section class="cover">
+  <div class="cover-bar"></div>
+  <div class="kicker">Final year project &middot; Predicting pull request risks with explanations</div>
+  <h1>Stage 2<br>Interim Results</h1>
+  <p class="subtitle">What the extended model adds, how it reacts to real fixes, and how far its completed explanations reach the damaged code</p>
+  <div class="meta">
+    <div><b>Type</b> Evidence report for supervisor review<span class="gap"></span><b>Date</b> 30 November 2026<span class="gap"></span><span class="pill amber">Interim, not final</span></div>
+    <div><b>Meeting</b> 1 December 2026<span class="gap"></span><b>Prepared by</b> Thejitha Abeyrathna and Theekshana Wijerathne</div>
+    <div><b>Scope</b> Stage 2 only: RQ4 and RQ5 on Apache Kafka. Stage 3 and S13 are excluded.</div>
+  </div>
+
+  <div class="glance">
+    <div class="cl">At a glance</div>
+    <div class="cols">
+      <div>
+        <h4>Why this report</h4>
+        <p>The supervisor meeting is before the shared GPU is available for the final localisation ranker. This report separates the <b>completed evidence</b> from what still waits.</p>
+        <h4>RQ4 answer so far</h4>
+        <p>Code and size beat the GNN size arm by 0.022 ROC-AUC, but the new graph matches the Stage 1 no-process model and logistic regression. AST nodes add no supported increment.</p>
+        <h4>RQ5 answer so far</h4>
+        <p>Real fixes fail the fixed direction test. Explanations may <b>localise concern only</b>. They may not recommend a change or be called repairs.</p>
+      </div>
+      <div>
+        <h4>What is complete</h4>
+        <ol>
+          <li>Kafka RQ4 prediction and context swaps.</li>
+          <li>Validation-only architecture revisit.</li>
+          <li>Damaged-line corpus and fix replay.</li>
+          <li>GNNExplainer, largest-location and random localisation baselines.</li>
+        </ol>
+        <h4>What remains</h4>
+        <p>The counterfactual ranker, six fixed localisation comparisons, cost and attrition tables, Camel cold start, and the final artifact package. The first GPU launch stopped before generation because another group reserved 90% of the shared GPU.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="toc">
+    <div class="cl" style="color:#697584">Contents</div>
+    <ol>
+      <li><a href="#s1"><span class="n">1</span>Evidence status</a></li>
+      <li><a href="#s2"><span class="n">2</span>RQ4 &middot; Code evidence</a></li>
+      <li><a href="#s3"><span class="n">3</span>Architecture decision</a></li>
+      <li><a href="#s4"><span class="n">4</span>RQ5 &middot; Real-fix gate</a></li>
+      <li><a href="#s5"><span class="n">5</span>Localisation baselines</a></li>
+      <li><a href="#s6"><span class="n">6</span>Conclusions and limits</a></li>
+      <li><a href="#s7"><span class="n">7</span>Meeting decisions</a></li>
+      <li><a href="#sources"><span class="n"></span>Evidence sources</a></li>
+    </ol>
+  </div>
+</section>
+
+<!-- ================================================================ 1 -->
+<section class="sec">
+  <div class="keep"><h2 id="s1"><span class="n">1</span>Evidence status</h2>
+  <p class="lead">Stage 2 is substantially complete, but it is not closed. RQ4 is complete for Kafka. RQ5 has a final wording decision and three descriptive rankers, but its confirmatory localisation family waits for the fourth ranker.</p></div>
+
+  <div class="stats">
+    <div class="stat blue"><div class="v">0.757</div><div class="d">ROC-AUC of arm C, code and size without process inputs, on 879 Kafka test PRs</div></div>
+    <div class="stat amber"><div class="v">No-go</div><div class="d">fixed real-fix gate on 77 eligible PRs: explanations cannot be presented as repairs</div></div>
+    <div class="stat green"><div class="v">238</div><div class="d">PRs in the corrected localisation baseline cohort, across 1,044 eligible PR and seed pairs</div></div>
+    <div class="stat"><div class="v">3 of 4</div><div class="d">localisation rankers complete; the counterfactual engine is the missing fourth ranker</div></div>
+  </div>
+
+  <figure>
+    <div class="frame"><!--FIG:status--></div>
+    <figcaption><b>Figure 1.</b> The evidence path to the Stage 2 delivery gate. <span class="how"><b>How to read it:</b> green boxes are completed results. Amber is implemented and frozen but waiting for GPU access. Grey follows from it.</span></figcaption>
+  </figure>
+
+  <div class="keep"><div class="label">Status on 30 November 2026</div>
+  <table class="t compact">
+    <thead><tr><th style="width:23%">Component</th><th style="width:18%">Status</th><th>What can be reported</th></tr></thead>
+    <tbody>
+      <tr class="green"><td class="k">S9 and S10</td><td>Complete</td><td>Method and AST graphs; 47,395 unique damaged PR-head lines in 2,296 PRs</td></tr>
+      <tr class="green"><td class="k">S11 Kafka</td><td>Complete</td><td>RQ4 prediction, readout checks, size bins, strict label and context swaps</td></tr>
+      <tr class="green"><td class="k">Architecture revisit</td><td>Complete</td><td>No validation candidate met the fixed selection rule</td></tr>
+      <tr class="green"><td class="k">S12 fix replay</td><td>Complete</td><td>Fixed no-go decision and wording boundary</td></tr>
+      <tr class="green"><td class="k">Three factual rankers</td><td>Complete</td><td>Descriptive method and line hit rates and MRR</td></tr>
+      <tr class="amber"><td class="k">Counterfactual ranker</td><td>Pending</td><td>Frozen plan and engine exist; generation waits for shared GPU access</td></tr>
+      <tr><td class="k">Six paired tests</td><td>Pending</td><td>Cannot run before all four rankers exist</td></tr>
+      <tr><td class="k">Camel cold start</td><td>Pending</td><td>Required per-commit file data is not available</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="callout red">
+    <div class="cl">Excluded result</div>
+    <p>The first localisation run admitted only three PRs because the explainer returned a shared model to training mode. It was invalidated, archived and replaced. No number from that attempt appears in this report.</p>
+  </div>
+</section>
+
+<!-- ================================================================ 2 -->
+<section class="sec">
+  <div class="keep"><h2 id="s2"><span class="n">2</span>RQ4 &middot; Does code add predictive value?</h2>
+  <div class="rq">
+    <div class="rq-head"><span class="pill dark">RQ4</span><span class="pill green">Kafka complete</span><span class="rq-q">Once the model sees changed code, does that add anything beyond size and author history?</span></div>
+    <div class="rq-grid">
+      <div><div class="cl">Compared</div><p>Four fixed arms separate size, process and code. Added rows test PR-only readout, AST removal, Stage 1 and tabular baselines.</p></div>
+      <div><div class="cl">Measured</div><p>879 shared test PRs, five deterministic seeds, validation thresholds and 1,000 paired PR bootstrap samples.</p></div>
+      <div><div class="cl">Answer</div><p>A small code-associated gain over size, but no demonstrated gain from the new method and AST representation.</p></div>
+    </div>
+  </div></div>
+
+  <figure>
+    <div class="frame"><!--FIG:auc--></div>
+    <figcaption><b>Figure 2.</b> Mean test ROC-AUC and 95% paired-bootstrap interval for the main Kafka arms and references. <span class="how"><b>How to read it:</b> arm C is the best GNN row, but it aligns with the Stage 1 no-process model and logistic regression.</span></figcaption>
+  </figure>
+
+  <div class="keep"><div class="label">Fixed paired comparisons</div>
+  <table class="t compact">
+    <thead><tr><th>Comparison</th><th style="width:14%">Difference</th><th style="width:23%">95% interval</th><th style="width:30%">Reading</th></tr></thead>
+    <tbody>
+      <tr class="green"><td class="k">C minus A</td><td>+0.022</td><td>+0.002 to +0.043</td><td>Gain over the GNN size arm</td></tr>
+      <tr class="green"><td class="k">C minus size floor</td><td>+0.024</td><td>+0.002 to +0.046</td><td>Small gain over size-only logistic regression</td></tr>
+      <tr><td class="k">C minus Stage 1 no-process</td><td>-0.001</td><td>-0.013 to +0.009</td><td>No supported improvement from the new graph</td></tr>
+      <tr><td class="k">D minus C</td><td>-0.011</td><td>-0.030 to +0.008</td><td>Process inputs add no supported gain</td></tr>
+      <tr><td class="k">D minus D without AST</td><td>-0.001</td><td>-0.005 to +0.003</td><td>AST nodes add no supported increment</td></tr>
+      <tr class="green"><td class="k">D minus B</td><td>+0.027</td><td>+0.015 to +0.041</td><td>Code improves on process and size alone</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3><span class="n">2.1</span>What the robustness checks add</h3>
+  <p>Within size quartiles, C minus A was inconclusive in the smallest quartile, matched the fixed rule in Q2, and showed a supported gain in Q3 and Q4. Under the stricter bug label, C and the Stage 1 no-process model both reached 0.780. The gain is strongest among larger PRs, but the checks still do not isolate it to method or AST nodes.</p>
+
+  <h3><span class="n">2.2</span>Process context changes decisions without improving prediction</h3>
+  <p>Churn-matched swaps changed 14.2% of verdicts when author history alone was replaced, with an interval of 13.0% to 15.3%. Replacing every PR-level process input changed 21.1%, interval 19.7% to 22.4%. Mean absolute score changes were 0.028 and 0.044.</p>
+  <div class="callout amber">
+    <div class="cl">Interpretation</div>
+    <p>Arm D did not beat C. Process context can change who is flagged without a supported gain over the code-and-size arm. Keeping process inputs out of the RQ5 fallback model is justified.</p>
+  </div>
+</section>
+
+<!-- ================================================================ 3 -->
+<section class="sec flow">
+  <div class="keep"><h2 id="s3"><span class="n">3</span>Architecture decision</h2>
+  <p class="lead">The prospective readout rule required a validation-only architecture revisit. The grid and selection rule were recorded before any candidate run.</p></div>
+
+  <p>C minus <code>C_pr_node</code> was +0.005 ROC-AUC and D minus <code>D_pr_node</code> was +0.006. Neither cleared the fixed 0.02 gain. Seven candidates then varied AST pooling, message-passing depth and AST inclusion.</p>
+
+  <table class="t compact">
+    <thead><tr><th>Candidate</th><th style="width:18%">Validation AUC</th><th style="width:16%">Gain over C</th><th style="width:20%">Gain over PR-only</th></tr></thead>
+    <tbody>
+      <tr><td class="k">AST mean, 2 layers</td><td>0.736</td><td>-0.008</td><td>-0.004</td></tr>
+      <tr><td class="k">AST max, 2 layers</td><td>0.736</td><td>-0.007</td><td>-0.004</td></tr>
+      <tr><td class="k">AST mean and max, 3 layers</td><td>0.733</td><td>-0.010</td><td>-0.006</td></tr>
+      <tr><td class="k">AST mean, 3 layers</td><td>0.745</td><td>+0.002</td><td>+0.005</td></tr>
+      <tr><td class="k">AST max, 3 layers</td><td>0.745</td><td>+0.001</td><td>+0.005</td></tr>
+      <tr class="green"><td class="k">No AST, 2 layers</td><td><b>0.755</b></td><td><b>+0.012</b></td><td><b>+0.015</b></td></tr>
+      <tr><td class="k">No AST, 3 layers</td><td>0.750</td><td>+0.007</td><td>+0.010</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout red">
+    <div class="cl">Decision</div>
+    <p>No candidate beat both references by the required 0.02. No candidate was selected. C remains only a qualified fallback for RQ5, and this does not establish that its method or AST nodes carry signal.</p>
+  </div>
+</section>
+
+<!-- ================================================================ 4 -->
+<section class="sec">
+  <div class="keep"><h2 id="s4"><span class="n">4</span>RQ5 &middot; Does the model react to real fixes?</h2>
+  <div class="rq">
+    <div class="rq-head"><span class="pill dark">RQ5 gate</span><span class="pill red">No-go</span><span class="rq-q">Do later real fixes lower the frozen model score more than matched random edits?</span></div>
+    <div class="rq-grid">
+      <div><div class="cl">Ground truth</div><p>47,395 unique damaged PR-head lines in 2,296 PRs, mapped from 10,218 SZZ links to real changes.</p></div>
+      <div><div class="cl">Fixed test</div><p>Real patch against matched random statements. Seeds and replays are averaged before the PR-level paired test.</p></div>
+      <div><div class="cl">Consequence</div><p>Localisation only. No what-to-change wording and no candidate described as a repair.</p></div>
+    </div>
+  </div></div>
+
+  <h3><span class="n">4.1</span>Cohort and attrition</h3>
+  <p>The replay began with 638 PR and fix pairs from 272 PRs. Exact patches and matched controls were available for 84 replays in 77 PRs. The largest loss was 454 patch-check failures. Another 48 replays lacked enough random statement units, 38 were non-content operations, and the remaining exclusions were smaller categories.</p>
+
+  <div class="stats">
+    <div class="stat green"><div class="v">77</div><div class="d">PRs in the fixed test after seed and replay averaging</div></div>
+    <div class="stat blue"><div class="v">-0.004</div><div class="d">mean real-fix drop in the frozen risk score</div></div>
+    <div class="stat"><div class="v">-0.001</div><div class="d">mean drop under matched random statement edits</div></div>
+    <div class="stat amber"><div class="v">0.326</div><div class="d">A12 effect size; the required repair direction failed</div></div>
+  </div>
+
+  <table class="t compact">
+    <thead><tr><th>PRs</th><th>Real-fix drop</th><th>Random drop</th><th>Difference</th><th>Holm p</th><th>A12</th><th>Decision</th></tr></thead>
+    <tbody><tr class="red"><td class="k">77</td><td>-0.004</td><td>-0.001</td><td>-0.003</td><td>4.92e-7</td><td>0.326</td><td><b>No-go</b></td></tr></tbody>
+  </table>
+  <p>The held-size sensitivity produced the same -0.003 difference. Real fixes did not lower the score more than matched random edits. This is the final Stage 2 wording boundary even if later localisation finds damaged locations.</p>
+
+  <h3><span class="n">4.2</span>Process-profile limits</h3>
+  <p>C has no process inputs, so these rows describe populations rather than learned process effects. The real-minus-random difference was -0.010 for five first-time-author PRs and -0.002 for the other 72. Other profile differences ranged from -0.001 to -0.008. The small first-time group prevents a strong subgroup claim.</p>
+</section>
+
+<!-- ================================================================ 5 -->
+<section class="sec">
+  <div class="keep"><h2 id="s5"><span class="n">5</span>Descriptive localisation baselines</h2>
+  <p class="lead">The corrected run retained all 1,044 starting PR and seed pairs across 238 PRs. Uncovered rows remain in the denominator with zero hit and reciprocal-rank credit.</p></div>
+
+  <figure>
+    <div class="frame"><!--FIG:localisation--></div>
+    <figcaption><b>Figure 3.</b> Method and line mean reciprocal rank for the three completed rankers. <span class="how"><b>How to read it:</b> higher is better. Largest location currently leads, but the fourth ranker and fixed paired tests are still missing.</span></figcaption>
+  </figure>
+
+  <table class="t compact">
+    <thead><tr><th>Ranker</th><th>Level</th><th>Coverage</th><th>hit@1</th><th>hit@3</th><th>MRR</th><th>Target coverage</th></tr></thead>
+    <tbody>
+      <tr class="blue"><td class="k">GNNExplainer</td><td>Method</td><td>0.992</td><td>0.280</td><td>0.466</td><td>0.415</td><td>0.941</td></tr>
+      <tr class="green"><td class="k">Largest location</td><td>Method</td><td>0.992</td><td><b>0.328</b></td><td><b>0.555</b></td><td><b>0.471</b></td><td>0.941</td></tr>
+      <tr><td class="k">Random</td><td>Method</td><td>0.992</td><td>0.190</td><td>0.416</td><td>0.347</td><td>0.941</td></tr>
+      <tr class="blue"><td class="k">GNNExplainer</td><td>Line</td><td>1.000</td><td>0.058</td><td>0.133</td><td>0.129</td><td>0.964</td></tr>
+      <tr class="green"><td class="k">Largest location</td><td>Line</td><td>1.000</td><td><b>0.120</b></td><td><b>0.204</b></td><td><b>0.200</b></td><td>0.964</td></tr>
+      <tr><td class="k">Random</td><td>Line</td><td>1.000</td><td>0.030</td><td>0.082</td><td>0.092</td><td>0.964</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout amber">
+    <div class="cl">What can and cannot be said</div>
+    <p>Largest location leads descriptively at both levels. GNNExplainer is above deterministic random but below largest location. No confirmatory superiority claim is valid until the counterfactual ranker completes the frozen four-ranker family.</p>
+  </div>
+
+  <h3><span class="n">5.1</span>The remaining engine</h3>
+  <p>The frozen plan contains 18,346 unique fill-in-the-middle gaps for 1,043 pairs. One pair stays in the denominator as uncovered. Qwen2.5-Coder-1.5B is pinned to revision <code>df3ce67c0e24480f20468b6ef2894622d69eb73b</code> with greedy decoding. The engine is implemented and unit-tested.</p>
+  <p>The first server launch stopped before any completion was generated. Another group's long-running service held 90% of the shared 16 GB GPU. The plan and downloaded model cache remain valid. This is an infrastructure delay, not evidence about RQ5.</p>
+</section>
+
+<!-- ================================================================ 6 -->
+<section class="sec">
+  <div class="keep"><h2 id="s6"><span class="n">6</span>Conclusions and limits</h2>
+  <p class="lead">The meeting can discuss the prediction result and the explanation wording boundary now. The final localisation comparison must remain open.</p></div>
+
+  <div class="fcards">
+    <div class="fc"><span class="i">1</span><div><b>A small code-associated gain</b><p>C beats the size arms overall, especially for larger PRs, but does not beat Stage 1 without process or logistic regression.</p></div></div>
+    <div class="fc"><span class="i">2</span><div><b>No demonstrated AST increment</b><p>AST removal changes almost nothing. The best architecture candidate also removes AST nodes, but misses the fixed selection margin.</p></div></div>
+    <div class="fc"><span class="i">3</span><div><b>Process is sensitive, not useful</b><p>Process swaps change verdicts, but D does not beat C. Process inputs are excluded from the RQ5 fallback.</p></div></div>
+    <div class="fc"><span class="i">4</span><div><b>Repair wording is withdrawn</b><p>Real fixes fail the fixed gate. S12 may only identify where model concern sits.</p></div></div>
+    <div class="fc"><span class="i">5</span><div><b>Size remains a strong explanation baseline</b><p>Largest location leads the completed method and line rankings. The counterfactual ranker is needed for the final test.</p></div></div>
+  </div>
+
+  <div class="keep"><h3><span class="n">6.1</span>Limits that remain material</h3>
+  <table class="t compact">
+    <thead><tr><th style="width:25%">Limit</th><th>Consequence</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Kafka only</td><td>Camel cold start lacks per-commit file data, so cross-project confirmation is not available.</td></tr>
+      <tr><td class="k">Fix-replay attrition</td><td>Only 77 of 272 starting PRs enter the fixed test, mostly because exact patch replay fails.</td></tr>
+      <tr><td class="k">Localisation incomplete</td><td>The three-ranker table is descriptive and cannot answer the frozen confirmatory family.</td></tr>
+      <tr><td class="k">Small process groups</td><td>Only five eligible fix-replay PRs have first-time authors, so subgroup differences are unstable.</td></tr>
+      <tr><td class="k">Qualified fallback</td><td>C enables RQ5 execution, but its method and AST nodes have not been shown to carry signal.</td></tr>
+    </tbody>
+  </table></div>
+
+  <div class="darkpanel"><b>Interim conclusion.</b> Stage 2 supports showing the model code rather than process history, but it does not show that the new method and AST graph is the source of the gain. The model also fails the real-fix gate. The project can report prediction evidence and localisation of concern, but not code-repair recommendations.</div>
+</section>
+
+<!-- ================================================================ 7 -->
+<section class="sec flow">
+  <div class="keep"><h2 id="s7"><span class="n">7</span>Meeting decisions and remaining work</h2>
+  <p class="lead">Four supervisor decisions can keep the final Stage 2 package focused and honest.</p></div>
+
+  <ol class="steps">
+    <li><b>Confirm the RQ4 wording.</b> A small code-associated gain over size, but no demonstrated gain from the new method and AST representation.</li>
+    <li><b>Confirm C as the qualified RQ5 fallback.</b> The architecture revisit selected no candidate, and the fix-replay wording boundary is already no-go.</li>
+    <li><b>Arrange an uninterrupted GPU window.</b> Generation, engine scoring and the six fixed tests remain within Stage 2.</li>
+    <li><b>Decide the Camel boundary.</b> If per-commit file data cannot be obtained, accept a Kafka-only result with the external-validity limit stated explicitly.</li>
+  </ol>
+
+  <div class="label">Exact sequence after GPU access</div>
+  <table class="t compact">
+    <thead><tr><th style="width:8%">Order</th><th>Work</th><th style="width:23%">Output</th></tr></thead>
+    <tbody>
+      <tr><td class="k">1</td><td>Generate and validate the G3 cache</td><td>Complete manifest</td></tr>
+      <tr><td class="k">2</td><td>Run the G1 to G3 engine, retaining failures as uncovered cases</td><td>Fourth ranker</td></tr>
+      <tr><td class="k">3</td><td>Run six fixed method and line comparisons</td><td>Confirmatory RQ5 table</td></tr>
+      <tr><td class="k">4</td><td>Complete profile, cost, coverage and attrition analyses</td><td>Final supporting tables</td></tr>
+      <tr><td class="k">5</td><td>Freeze the narrative, PDF, workbook and artifact index</td><td>Stage 2 complete</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout green">
+    <div class="cl">Project boundary</div>
+    <p>S13 and all Stage 3 work remain deferred. They are not needed for the supervisor meeting or to complete RQ4 and RQ5.</p>
+  </div>
+</section>
+
+<!-- ================================================================ SOURCES -->
+<section class="sec flow references">
+  <div class="keep"><h2 id="sources"><span class="n"></span>Evidence sources</h2>
+  <p class="lead">Every number in this interim edition comes from a completed repository artifact dated 29 or 30 November 2026. The server OOM is reported only as execution status.</p></div>
+  <div class="refs">
+    <div class="r"><span>[1]</span><div><code>study/outputs/s11/summary.md</code> and <code>summary.json</code>. Kafka prediction metrics, paired differences, fixed rules and scope.</div></div>
+    <div class="r"><span>[2]</span><div><code>study/outputs/s11/context_swap/S9_D/summary.md</code>. Churn-matched context-swap results.</div></div>
+    <div class="r"><span>[3]</span><div><code>docs/studies/S11_ARCHITECTURE_REVISIT.md</code>. Frozen validation grid and selection decision.</div></div>
+    <div class="r"><span>[4]</span><div><code>study/data/S10_damaged_lines_check.md</code>. Damaged-line corpus audit.</div></div>
+    <div class="r"><span>[5]</span><div><code>study/outputs/s12/summary.md</code> and <code>summary.json</code>. Fix replay, process profiles and no-go gate.</div></div>
+    <div class="r"><span>[6]</span><div><code>study/outputs/s12/localisation_baselines/summary_baselines.md</code>. Corrected localisation baseline results.</div></div>
+    <div class="r"><span>[7]</span><div><code>docs/studies/S12_LOCALISATION_RUN_AUDIT.md</code>. Invalid first attempt, correction and checks.</div></div>
+    <div class="r"><span>[8]</span><div><code>docs/studies/S12_LOCALISATION_PROTOCOL.md</code>. Frozen four-ranker protocol and confirmatory family.</div></div>
+  </div>
+</section>

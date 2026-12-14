@@ -17,6 +17,7 @@ graph with a clear message rather than silently skipping the token bag.
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,7 @@ from graph_schema import (  # noqa: E402
     NODE_TYPES,
     NODE_WIDTHS,
     is_code_graph,
+    node_widths,
     schema_digest,
 )
 
@@ -61,11 +63,11 @@ class GraphMismatch(ValueError):
     """A version 6 graph does not match the schema the loader was built for."""
 
 
-def _check_widths(graph: dict, node_type: str) -> int:
+def _check_widths(graph: dict, node_type: str, widths: Optional[Dict[str, int]] = None) -> int:
     store = graph[node_type]
     x = np.asarray(store["x"])
     n = int(store["num_nodes"])
-    width = NODE_WIDTHS[node_type]
+    width = (widths or NODE_WIDTHS)[node_type]
     if x.size == 0:
         if n != 0:
             raise GraphMismatch(f"{node_type}: {n} nodes recorded, but x is empty")
@@ -102,7 +104,8 @@ def validate_code_graph(graph: dict) -> None:
         raise GraphMismatch(
             f"schema_digest {build.get('schema_digest')!r} does not match this code's {schema_digest()!r}. "
             "The graph was built with an incompatible version of graph_schema.py; rebuild it.")
-    sizes = {t: _check_widths(graph, t) for t in NODE_TYPES}
+    widths = node_widths(build)
+    sizes = {t: _check_widths(graph, t, widths) for t in NODE_TYPES}
     for edge_type in EDGE_TYPES:
         _check_edge(graph, edge_type, sizes)
     ast_kind = np.asarray(graph["ast"]["kind"]) if sizes["ast"] else np.zeros(0)
@@ -143,9 +146,10 @@ def code_graph_to_hetero_data(graph: dict, *, bookkeeping: bool = False, validat
     if "pr_created_at" in graph:
         data.pr_created_at = graph.get("pr_created_at")
 
+    widths = node_widths(graph["build"])
     for node_type in NODE_TYPES:
         store = graph[node_type]
-        x = np.asarray(store["x"], dtype=np.float32).reshape(store["num_nodes"], NODE_WIDTHS[node_type])
+        x = np.asarray(store["x"], dtype=np.float32).reshape(store["num_nodes"], widths[node_type])
         data[node_type].x = torch.from_numpy(x.copy())
     data["pr"].is_main = torch.zeros(data["pr"].x.size(0), dtype=torch.bool)
     if data["pr"].x.size(0) > 0:
@@ -187,12 +191,26 @@ def code_graph_to_hetero_data(graph: dict, *, bookkeeping: bool = False, validat
 
 
 # Parts of a build record that describe one PR rather than the build.
-PER_PR_BUILD_KEYS = ("pr_number", "base", "head", "real_change", "cleaning", "missing_sides")
+PER_PR_BUILD_KEYS = ("pr_number", "base", "head", "real_change", "cleaning", "missing_sides", "missing_text")
 
 
 def build_info_of(graph: dict) -> Dict[str, object]:
     """What a graph's build record says about the build it came from, without that PR's own details."""
     return {k: v for k, v in (graph.get("build") or {}).items() if k not in PER_PR_BUILD_KEYS}
+
+
+# Configuration entries that name the repository a build read. Builds of two repositories with the same
+# settings differ only in these, so one run may train on both.
+REPO_CONFIG_KEYS = ("repo", "collections")
+
+
+def shared_config_digest(info: dict) -> Optional[str]:
+    """Digest of a build's configuration without the entries that name its repository (None without one)."""
+    config = (info or {}).get("config")
+    if not config:
+        return None
+    shared = {k: v for k, v in config.items() if k not in REPO_CONFIG_KEYS}
+    return hashlib.sha256(repr(sorted(shared.items())).encode()).hexdigest()[:16]
 
 
 @dataclass

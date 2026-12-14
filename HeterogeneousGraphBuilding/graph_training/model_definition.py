@@ -60,7 +60,8 @@ class HeteroGNN(nn.Module):
     `num_layers=2` that puts `file` at the edge and `method` and `ast` outside
     it entirely, so they would contribute nothing at all.
 
-    `readout="per_type"` pools every node type separately and concatenates:
+    `readout="per_type"` pools every node type separately and concatenates. With
+    the default `ast_pool="both"`, the vector is:
 
         z = [ h_pr_main | mean(h_pr) | mean(h_commit) | mean(h_file)
               | mean(h_author) | mean(h_method) | max(h_method)
@@ -72,6 +73,11 @@ class HeteroGNN(nn.Module):
     main PR node is kept separately, because sibling PRs attached as context are
     also `pr` nodes and pooling them together would blend the target with its
     context.
+
+    `ast_pool` can be `mean`, `max` or `both`. It changes only the AST part of
+    the per-type readout; method nodes retain both pools. The default preserves
+    the S9 architecture and its state-dict shape. The alternatives support the
+    validation-only architecture revisit that the S11 readout rule triggered.
 
     Both are kept because the experiment needs to compare them: `pr_only` is
     arm B0a, `per_type` is arm B0b, and every later arm compares against B0b.
@@ -108,11 +114,14 @@ class HeteroGNN(nn.Module):
         kind_dim: int = 32,
         token_vocab_size: Optional[int] = None,
         token_dim: int = 32,
+        ast_pool: str = "both",
     ):
         super().__init__()
 
         if readout not in {"pr_only", "per_type"}:
             raise ValueError(f"Unsupported readout: {readout}")
+        if ast_pool not in {"mean", "max", "both"}:
+            raise ValueError(f"Unsupported ast pool: {ast_pool}")
 
         self.node_feature_dims = dict(node_feature_dims)
         self.node_types = list(node_feature_dims.keys())
@@ -120,6 +129,7 @@ class HeteroGNN(nn.Module):
         # rather than left to dict insertion order.
         self.readout_types = sorted(self.node_types)
         self.readout = readout
+        self.ast_pool = ast_pool
         self.hidden_dim = hidden_dim
         self.hidden_dims = dict(hidden_dims) if hidden_dims else {}
         self.relation_aggr = dict(relation_aggr) if relation_aggr else {}
@@ -129,7 +139,8 @@ class HeteroGNN(nn.Module):
         # and contribute exactly nothing. Say so rather than let it look like a
         # negative result.
         if readout == "pr_only":
-            inert = [t for t in MEAN_MAX_TYPES if t in self.node_types]
+            distance = {"method": 3, "ast": 4}
+            inert = [t for t in MEAN_MAX_TYPES if t in self.node_types and num_layers < distance[t]]
             if inert:
                 warnings.warn(
                     f"readout='pr_only' with node types {inert} present. These sit "
@@ -233,6 +244,7 @@ class HeteroGNN(nn.Module):
             "hidden_dims": dict(self.hidden_dims) or None, "relation_aggr": dict(self.relation_aggr) or None,
             "num_kinds": self.num_kinds, "kind_dim": self.kind_dim,
             "token_vocab_size": self.token_vocab_size, "token_dim": self.token_dim,
+            "ast_pool": self.ast_pool,
         }
 
     @classmethod
@@ -251,9 +263,8 @@ class HeteroGNN(nn.Module):
 
         width = self._dim("pr")  # h_pr_main
         for node_type in self.readout_types:
-            width += self._dim(node_type)  # mean
-            if node_type in MEAN_MAX_TYPES:
-                width += self._dim(node_type)  # max
+            pools = self.ast_pool if node_type == "ast" else ("both" if node_type == "method" else "mean")
+            width += self._dim(node_type) * (2 if pools == "both" else 1)
         width += len(self.readout_types)  # one presence flag per type
         return width
 
@@ -305,6 +316,7 @@ class HeteroGNN(nn.Module):
         for node_type in self.readout_types:
             x = x_dict[node_type]
             batch = self._batch_index(data, node_type, x.size(0), device)
+            pools = self.ast_pool if node_type == "ast" else ("both" if node_type == "method" else "mean")
 
             if x.size(0) == 0:
                 # No nodes of this type anywhere in the batch. Emitting zeros
@@ -312,13 +324,14 @@ class HeteroGNN(nn.Module):
                 # what lets a PR with no Java stay in the dataset at all.
                 zeros = torch.zeros((n_graphs, self._dim(node_type)), device=device)
                 parts.append(zeros)
-                if node_type in MEAN_MAX_TYPES:
+                if pools == "both":
                     parts.append(zeros)
                 flags.append(torch.zeros((n_graphs, 1), device=device))
                 continue
 
-            parts.append(global_mean_pool(x, batch, size=n_graphs))
-            if node_type in MEAN_MAX_TYPES:
+            if pools in {"mean", "both"}:
+                parts.append(global_mean_pool(x, batch, size=n_graphs))
+            if pools in {"max", "both"}:
                 pooled_max = global_max_pool(x, batch, size=n_graphs)
                 # A graph with no nodes of this type gets whatever the scatter
                 # identity is, which is not guaranteed finite across versions.
