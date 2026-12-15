@@ -1,6 +1,6 @@
 # Method 1 — BERTopic + Gemini LLM
 
-BERTopic discovers the topics locally. Gemini then receives the c-TF-IDF terms and four representative episodes from each non-outlier topic and produces a readable risk label, description, risk mechanism, and evidence signals. Gemini does **not** create the clusters or change episode assignments.
+BERTopic discovers the topics locally and then reduces them to the configured six non-outlier topics. Topic `-1` remains the outlier bucket. Gemini receives the reduced topics' c-TF-IDF terms and four representative episodes and produces a readable risk label, description, risk mechanism, and evidence signals. Gemini does **not** create the clusters or change episode assignments.
 
 This follows BERTopic's recommended LLM-representation pattern: first discover candidate topics, then describe them using a small set of keywords and representative documents. See the [BERTopic LLM representation guide](https://maartengr.github.io/BERTopic/getting_started/representation/llm.html) and the [Google Gen AI Python SDK](https://googleapis.github.io/python-genai/).
 
@@ -32,6 +32,8 @@ DATASET="/data/taxonomy-dataset/prrt-20261125-v0.2.0-analysis-v2/episodes.csv"
 | `GEMINI_API_KEY` | Authenticates the Google Gen AI SDK |
 
 The default is `gemini-3.5-flash-lite`. Change `llm.model` in `config.json` or pass `--llm-model gemini-3.8-flash` if you want the higher-quality model currently recommended by Google for more demanding work. Availability, quotas, and pricing depend on your Google AI project.
+
+`target_topics` is `6` by default. It means six real topics in addition to the optional `-1` outlier bucket. Override it for an experiment with `--target-topics N`, or set it to `0` to disable post-clustering reduction. Gemini labels only the final reduced topics. The default six-second request delay and one application-level attempt per topic keep the labeling run conservative under the configured quota.
 
 ## API-key setup
 
@@ -96,6 +98,16 @@ On Linux, replace `.\run.ps1` with `bash run.sh` and quote `"$DATASET"`.
 
 The command prints the timestamped result folder. Start with:
 
+New result folders include the important experiment settings. For example:
+
+```text
+20261214T150000Z_bertopic_fit_discovery_n500_pw1p00_targetnatural_no_llm_seed42
+```
+
+Here, `n500` is the number of episodes, `pw1p00` is the Jira-problem embedding weight, `targetnatural` means no forced topic reduction, and `no_llm` means Gemini labeling was skipped. Full Gemini runs use `gemini` in the folder name. Existing result folders are not renamed.
+
+Every successfully completed fit or transform run appends one row to `outputs/experiment_results.csv`. This shared table compares problem/repair weights and records the mode, split, topic counts, topic sizes, outlier rate, reduction settings, LLM status, runtime, input checksum and the exact result folder. Failed or interrupted runs are not recorded as completed results, and the same result folder is never added twice.
+
 - `llm_topic_report.html` — easiest human-readable report; open it in a browser.
 - `llm_topic_labels.csv` — main table of Gemini labels, descriptions, mechanisms, evidence signals, terms, episode IDs, token usage, and errors.
 - `assignments.csv` — every episode with its BERTopic topic ID and Gemini topic label.
@@ -103,6 +115,8 @@ The command prints the timestamped result folder. Start with:
 Supporting outputs:
 
 - `topics.csv` — BERTopic topic size, c-TF-IDF name, and `CustomName` Gemini label.
+- `topic_reduction.json` — requested target, before/after topic and outlier counts, and the complete original-to-reduced mapping.
+- `original_to_reduced_topics.csv` — compact audit table showing which discovered topic was merged into which final topic.
 - `llm_topic_labels.json` — full machine-readable LLM result and audit metadata.
 - `topic_terms.json` — weighted terms per topic.
 - `representative_episode_ids.json` — auditable evidence IDs.

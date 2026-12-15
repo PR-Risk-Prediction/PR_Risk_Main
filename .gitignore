@@ -276,3 +276,6 @@ mongodb_backups/
 # NOTE: deliberately NOT ignoring *.csv wholesale. The previous project did,
 # which is why none of its labelled data was ever committed. Ignore the
 # directories that hold generated data instead, so real datasets can be tracked.
+
+# Temporary audit directories
+.audit_tmp_*/

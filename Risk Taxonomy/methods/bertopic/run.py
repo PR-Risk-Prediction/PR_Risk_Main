@@ -8,7 +8,7 @@ import json
 import platform
 import sys
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +47,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--llm-model",
         help="Override the Gemini model configured in config.json.",
+    )
+    parser.add_argument(
+        "--target-topics",
+        type=int,
+        help=(
+            "Override config target_topics. This is the requested number of "
+            "non-outlier topics; topic -1 remains the outlier bucket."
+        ),
     )
     return parser.parse_args()
 
@@ -162,6 +170,200 @@ def topic_labels(model: Any) -> dict[int, str]:
     }
 
 
+def output_run_name(
+    args: argparse.Namespace,
+    config: dict[str, Any],
+    document_count: int,
+    llm_enabled: bool,
+) -> str:
+    """Build a compact, human-readable experiment identifier."""
+    strategy = config.get("embedding_strategy", {})
+    problem_weight = float(strategy.get("problem_weight", 0.5))
+    weight_tag = f"{problem_weight:.2f}".replace(".", "p")
+    target = int(config.get("target_topics", 0) or 0)
+    target_tag = str(target) if target > 0 else "natural"
+    llm_tag = "gemini" if llm_enabled else "no_llm"
+    return (
+        f"bertopic_{args.mode}_{args.split}_n{document_count}_"
+        f"pw{weight_tag}_target{target_tag}_{llm_tag}_seed{config['random_seed']}"
+    )
+
+
+def topic_count_summary(topics: list[int]) -> dict[str, Any]:
+    """Return auditable real-topic and outlier counts."""
+    sizes = Counter(int(topic) for topic in topics)
+    real_topics = sorted(topic for topic in sizes if topic != -1)
+    return {
+        "non_outlier_topic_count": len(real_topics),
+        "non_outlier_topic_ids": real_topics,
+        "outlier_present": -1 in sizes,
+        "outlier_document_count": sizes.get(-1, 0),
+        "document_count_by_topic": {
+            str(topic): sizes[topic] for topic in sorted(sizes)
+        },
+    }
+
+
+def reduce_to_target_topics(
+    model: Any,
+    texts: list[str],
+    topics: Any,
+    target_topics: int | None,
+) -> tuple[list[int], Any, dict[str, Any]]:
+    """Reduce to a fixed number of real topics and preserve an auditable mapping."""
+    original_topics = [int(topic) for topic in topics]
+    before = topic_count_summary(original_topics)
+    requested = int(target_topics or 0)
+    if requested < 0:
+        raise ValueError("target_topics must be 0 (disabled) or a positive integer")
+
+    reduction_applied = requested > 0 and before["non_outlier_topic_count"] > requested
+    bertopic_nr_topics: int | None = None
+    if reduction_applied:
+        # BERTopic 0.17.x counts the -1 bucket in nr_topics, then subtracts it
+        # internally before clustering. Add one so `requested` always means the
+        # number of non-outlier topics in this runner.
+        bertopic_nr_topics = requested + (1 if before["outlier_present"] else 0)
+        model.reduce_topics(texts, nr_topics=bertopic_nr_topics)
+        reduced_topics = [int(topic) for topic in model.topics_]
+        probabilities = model.probabilities_
+    else:
+        reduced_topics = original_topics
+        probabilities = model.probabilities_
+
+    if len(original_topics) != len(reduced_topics):
+        raise RuntimeError("Topic reduction changed the number of document assignments")
+    if any(original == -1 and reduced != -1 for original, reduced in zip(original_topics, reduced_topics)):
+        raise RuntimeError("Topic reduction did not preserve the -1 outlier bucket")
+
+    mapped_values: dict[int, set[int]] = defaultdict(set)
+    for original, reduced in zip(original_topics, reduced_topics):
+        mapped_values[original].add(reduced)
+    ambiguous = {
+        original: sorted(values)
+        for original, values in mapped_values.items()
+        if len(values) != 1
+    }
+    if ambiguous:
+        raise RuntimeError(f"Original topics mapped to multiple reduced topics: {ambiguous}")
+    mapping = {
+        str(original): next(iter(values))
+        for original, values in sorted(mapped_values.items())
+    }
+
+    after = topic_count_summary(reduced_topics)
+    audit = {
+        "target_non_outlier_topics": requested or None,
+        "reduction_applied": reduction_applied,
+        "bertopic_nr_topics_argument": bertopic_nr_topics,
+        "before": before,
+        "after": after,
+        "original_to_reduced_topic": mapping,
+    }
+    return reduced_topics, probabilities, audit
+
+
+def write_topic_reduction_audit(output: Path, audit: dict[str, Any]) -> None:
+    write_json(output / "topic_reduction.json", audit)
+    with (output / "original_to_reduced_topics.csv").open(
+        "w", encoding="utf-8-sig", newline=""
+    ) as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=("original_topic_id", "reduced_topic_id"),
+        )
+        writer.writeheader()
+        for original, reduced in audit["original_to_reduced_topic"].items():
+            writer.writerow(
+                {
+                    "original_topic_id": original,
+                    "reduced_topic_id": reduced,
+                }
+            )
+
+
+def append_experiment_summary(
+    summary_path: Path,
+    *,
+    output: Path,
+    mode: str,
+    documents_used: int,
+    config: dict[str, Any],
+    reduction_audit: dict[str, Any] | None,
+    final_topic_summary: dict[str, Any],
+    llm_enabled: bool,
+    llm_summary: dict[str, Any] | None,
+    source_metadata: dict[str, Any],
+    elapsed_seconds: float,
+) -> None:
+    """Append one completed fit to the shared BERTopic comparison CSV."""
+    fields = (
+        "run_folder", "completed_at_utc", "mode", "split", "documents_used",
+        "problem_weight", "repair_weight", "target_topics", "reduction_applied",
+        "initial_topics", "final_topics", "classified_documents", "outlier_documents",
+        "outlier_rate_percent", "largest_topic_documents", "smallest_topic_documents",
+        "topic_sizes_json", "llm_enabled", "llm_model", "topics_labeled",
+        "topics_using_fallback", "random_seed", "elapsed_seconds", "source_sha256",
+        "result_path",
+    )
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    if summary_path.is_file():
+        with summary_path.open("r", encoding="utf-8-sig", newline="") as handle:
+            if any(row.get("run_folder") == output.name for row in csv.DictReader(handle)):
+                return
+
+    strategy = config.get("embedding_strategy", {})
+    problem_weight = float(strategy.get("problem_weight", 0.5))
+    after = final_topic_summary
+    topic_sizes = {
+        topic: int(count)
+        for topic, count in after["document_count_by_topic"].items()
+        if topic != "-1"
+    }
+    outliers = int(after["outlier_document_count"])
+    topic_counts = list(topic_sizes.values())
+    row = {
+        "run_folder": output.name,
+        "completed_at_utc": output.name.split("_", 1)[0],
+        "mode": mode,
+        "split": source_metadata.get("selected_split", ""),
+        "documents_used": documents_used,
+        "problem_weight": problem_weight,
+        "repair_weight": round(1.0 - problem_weight, 6),
+        "target_topics": int(config.get("target_topics", 0) or 0),
+        "reduction_applied": (
+            bool(reduction_audit["reduction_applied"])
+            if reduction_audit is not None else ""
+        ),
+        "initial_topics": (
+            int(reduction_audit["before"]["non_outlier_topic_count"])
+            if reduction_audit is not None else ""
+        ),
+        "final_topics": int(after["non_outlier_topic_count"]),
+        "classified_documents": documents_used - outliers,
+        "outlier_documents": outliers,
+        "outlier_rate_percent": round(100.0 * outliers / documents_used, 3),
+        "largest_topic_documents": max(topic_counts, default=0),
+        "smallest_topic_documents": min(topic_counts, default=0),
+        "topic_sizes_json": json.dumps(topic_sizes, separators=(",", ":")),
+        "llm_enabled": llm_enabled,
+        "llm_model": config.get("llm", {}).get("model", "") if llm_enabled else "",
+        "topics_labeled": (llm_summary or {}).get("topics_labeled", ""),
+        "topics_using_fallback": (llm_summary or {}).get("topics_using_fallback", ""),
+        "random_seed": config["random_seed"],
+        "elapsed_seconds": elapsed_seconds,
+        "source_sha256": source_metadata.get("source_sha256", ""),
+        "result_path": str(output),
+    }
+    is_new = not summary_path.exists() or summary_path.stat().st_size == 0
+    encoding = "utf-8-sig" if is_new else "utf-8"
+    with summary_path.open("a", encoding=encoding, newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        if is_new:
+            writer.writeheader()
+        writer.writerow(row)
+
+
 def write_assignments(path: Path, documents, topics, probabilities, labels) -> None:
     confidence = probability_values(probabilities, len(documents))
     with path.open("w", encoding="utf-8-sig", newline="") as handle:
@@ -215,6 +417,8 @@ def main() -> None:
     config = load_config(args.config)
     if args.llm_model:
         config.setdefault("llm", {})["model"] = args.llm_model
+    if args.target_topics is not None:
+        config["target_topics"] = args.target_topics
     load_environment(PROJECT_ROOT, METHOD_DIR)
     llm_enabled = bool(config.get("llm", {}).get("enabled", True)) and not args.skip_llm
     if args.mode == "fit" and llm_enabled:
@@ -238,7 +442,8 @@ def main() -> None:
     if args.mode == "fit" and len(documents) < config["hdbscan"]["min_cluster_size"] * 2:
         raise ValueError("Use at least twice min_cluster_size documents for a meaningful test.")
 
-    output = create_run_directory(args.output_root, f"{args.mode}_{args.split}")
+    run_name = output_run_name(args, config, len(documents), llm_enabled)
+    output = create_run_directory(args.output_root, run_name)
     write_input_manifest(output / "input_manifest.json", documents)
     texts = [item.text for item in documents]
     started = time.perf_counter()
@@ -247,6 +452,13 @@ def main() -> None:
     if args.mode == "fit":
         model = make_model(config)
         topics, probabilities = model.fit_transform(texts, embeddings)
+        topics, probabilities, reduction_audit = reduce_to_target_topics(
+            model,
+            texts,
+            topics,
+            config.get("target_topics"),
+        )
+        write_topic_reduction_audit(output, reduction_audit)
         llm_summary: dict[str, Any] | None = None
         if llm_enabled:
             labels, llm_summary = label_topics(
@@ -285,6 +497,7 @@ def main() -> None:
         model = BERTopic.load(args.model_dir)
         topics, probabilities = model.transform(texts, embeddings)
         llm_summary = None
+        reduction_audit = None
 
     write_assignments(
         output / "assignments.csv",
@@ -293,6 +506,7 @@ def main() -> None:
         probabilities,
         topic_labels(model),
     )
+    elapsed_seconds = round(time.perf_counter() - started, 3)
     metadata = {
         "method": "BERTopic + Gemini LLM" if llm_enabled else "BERTopic",
         "mode": args.mode,
@@ -302,10 +516,24 @@ def main() -> None:
         "model_dir": args.model_dir,
         "llm_enabled": llm_enabled,
         "llm_summary": llm_summary,
-        "elapsed_seconds": round(time.perf_counter() - started, 3),
+        "topic_reduction": reduction_audit,
+        "elapsed_seconds": elapsed_seconds,
         "python": platform.python_version(),
     }
     write_json(output / "run_metadata.json", metadata)
+    append_experiment_summary(
+        Path(args.output_root).expanduser().resolve() / "experiment_results.csv",
+        output=output,
+        mode=args.mode,
+        documents_used=len(documents),
+        config=config,
+        reduction_audit=reduction_audit,
+        final_topic_summary=topic_count_summary([int(topic) for topic in topics]),
+        llm_enabled=llm_enabled,
+        llm_summary=llm_summary,
+        source_metadata=source_metadata,
+        elapsed_seconds=elapsed_seconds,
+    )
     print(f"Finished. Results: {output}")
 
 

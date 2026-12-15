@@ -1,10 +1,11 @@
 {
   "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
   "random_seed": 42,
+  "target_topics": 6,
   "embedding_batch_size": 32,
   "embedding_strategy": {
     "name": "problem_repair_mean",
-    "problem_weight": 0.5
+    "problem_weight": 0.75
   },
   "umap": {
     "n_neighbors": 15,
@@ -36,8 +37,8 @@
     "representative_docs": 4,
     "max_chars_per_doc": 1800,
     "temperature": 0.1,
-    "request_delay_seconds": 1.0,
-    "max_retries": 4,
+    "request_delay_seconds": 6.0,
+    "max_retries": 1,
     "retry_delay_seconds": 2.0
   }
 }
