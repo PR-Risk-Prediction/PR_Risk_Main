@@ -1,0 +1,9 @@
+{
+  "title": "Report Title Goes Here",
+  "footer": "Report Title Goes Here",
+  "author": "Author One, Author Two",
+  "subject": "One sentence on what the report answers",
+  "keywords": "PR risk prediction, keyword two, keyword three",
+  "output": "build/Report.pdf",
+  "cover": true
+}

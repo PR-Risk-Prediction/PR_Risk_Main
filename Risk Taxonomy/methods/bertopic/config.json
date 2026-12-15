@@ -1,0 +1,44 @@
+{
+  "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
+  "random_seed": 42,
+  "target_topics": 6,
+  "embedding_batch_size": 32,
+  "embedding_strategy": {
+    "name": "problem_repair_mean",
+    "problem_weight": 0.75
+  },
+  "umap": {
+    "n_neighbors": 15,
+    "n_components": 5,
+    "min_dist": 0.0,
+    "metric": "cosine"
+  },
+  "hdbscan": {
+    "min_cluster_size": 20,
+    "min_samples": 10
+  },
+  "vectorizer": {
+    "ngram_min": 1,
+    "ngram_max": 2,
+    "min_df": 1,
+    "token_pattern": "(?u)\\b[a-zA-Z][a-zA-Z0-9_-]{1,}\\b",
+    "domain_stop_words": [
+      "jira", "issue", "pull", "request", "pr", "apache", "github",
+      "description", "summary", "fix", "fixed", "problem", "repair",
+      "change", "changes", "code", "test", "tests", "orgapache"
+    ]
+  },
+  "top_words": 12,
+  "llm": {
+    "enabled": true,
+    "provider": "gemini",
+    "model": "gemini-3.5-flash-lite",
+    "api_key_env": "GEMINI_API_KEY",
+    "representative_docs": 4,
+    "max_chars_per_doc": 1800,
+    "temperature": 0.1,
+    "request_delay_seconds": 6.0,
+    "max_retries": 1,
+    "retry_delay_seconds": 2.0
+  }
+}

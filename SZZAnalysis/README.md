@@ -87,4 +87,4 @@ introducing commit, those rows collapse into one document, last write wins. Issu
 
 ## Full detail
 
-`docs/PIPELINE.md` section 7, including the corpus query, the regex behaviour, and the output schema.
+`docs/inherited/PIPELINE.md` section 7, including the corpus query, the regex behaviour, and the output schema.

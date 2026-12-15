@@ -16,14 +16,16 @@ Hetero_Graphs_*  (--use_mongo)  ─┘                     curves, test_results.
 
 ## The model
 
-`HeteroGNN` in `model_definition.py`, 152 lines and simpler than it looks.
+`HeteroGNN` in `model_definition.py`, simpler than it looks.
 
 1. **Per-node-type input projection.** Node types have different widths (781, 778, 778, 8), so each
    gets its own small MLP into `hidden_dim`, default 128.
 2. **`num_layers` rounds of `HeteroConv`**, default 2. Each round holds one convolution per edge
    type, ten of them, applied in parallel and summed at each destination node. So one "layer" is
    already ten small networks.
-3. **Readout.** Reads the **main PR node only**, selected by the `is_main` mask.
+3. **Readout.** `pr_only`, the inherited one, reads the **main PR node only**, selected by the `is_main`
+   mask. `per_type` pools every node type separately and is what graphs with method and ast nodes need
+   and use by default.
 4. **Classifier.** An MLP down to 2 classes.
 
 `conv_type` is `sage` or `gat`; `sage_aggr` is `mean`, `max` or `lstm`. Defaults are SAGE with mean.
@@ -34,9 +36,9 @@ A GNN layer is one round of message passing, so `num_layers = 2` means informati
 two edges. Files already sit two hops from the PR node. **Anything three hops away contributes
 nothing at all** under the current root-only readout.
 
-This matters for the planned AST work: method nodes would sit at hop 3 and syntax nodes deeper
-still, so they would be invisible regardless of their features. The fix is a readout change, not more
-layers, and it is set out in `docs/EXTENDING_THE_GNN.md` section 5.5.
+This matters for method and AST nodes: they sit at hop 3 and deeper, so the root-only readout cannot
+see them whatever their features. The fix is a readout change, not more layers. It is set out in
+`docs/design/EXTENDING_THE_GNN.md` section 5.5 and built as `--readout per_type`.
 
 ## Files
 
@@ -48,6 +50,13 @@ layers, and it is set out in `docs/EXTENDING_THE_GNN.md` section 5.5.
 | `model_util.py` | `FocalLoss` and a checkpoint loader with a PyTorch 2.6 `weights_only` fallback |
 | `model_config.py` | Defaults: hidden 128, 2 layers, dropout 0.3, lr 2e-4, batch 16, focal gamma 2, seed 42 |
 | `data_utils.py` | `PRGraphDataset`, the dict-to-`HeteroData` conversion, and the split functions |
+| `code_graph_data.py` | Version 6 graphs: checks, conversion, sub-tokens, and that a folder is one build |
+| `token_vocabulary.py` | Sub-token vocabulary, fitted on the training split, saved with the run |
+| `batching.py` | Batches closed at 16 graphs or before a node limit |
+| `feature_groups.py` | Feature groups to remove, and train-only normalisation |
+| `trained_run.py`, `run_files.py` | Reload a run and score graphs with it, read its predictions |
+| `score_pr.py` | Score one PR of MongoDB with a trained run |
+| `tests/` | Unit tests |
 | `tune_hyperparameters.py` | Optuna search, emits the best training command |
 
 ## Splits
@@ -98,6 +107,40 @@ maximising recall. Useful when a tool that flags too much gets ignored.
 
 Early stopping is **off** by default. Pass `--early_stopping` to enable it with `--patience`.
 
+## Method and AST nodes (version 6 graphs)
+
+A folder of version 6 graphs (`build_all_graphs.py --code-nodes`) needs no extra switch. `train_gnn.py`
+sees the version and then:
+
+- **checks** that the folder is one build, and that every graph matches the schema
+- **pools** every node type (`--readout per_type`, the default for these graphs)
+- **fits** normalisation and a vocabulary of the 5,000 most frequent sub-tokens on the training split
+- **limits** a batch to 16 graphs and 100,000 nodes, so one very large PR is a batch of its own
+- **builds** the model with a learned embedding per AST node kind, one shared bag of sub-tokens, a width of
+  32 for `ast` against 128 elsewhere, and max aggregation in `in_method`
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--ast_hidden_dim` | 32 | width of ast nodes |
+| `--relation_aggr` | `in_method=max` | SAGE aggregation per relation |
+| `--max_batch_nodes` | 100000 | the node limit per batch |
+| `--token_vocab_size`, `--token_k`, `--token_dim` | 5000, `auto`, 32 | the sub-token vocabulary, sub-tokens per node, and width |
+| `--kind_dim` | 32 | width of the kind embedding |
+| `--drop_groups method,ast,identifiers` | | remove code nodes or sub-tokens |
+
+Such a run writes `model_config` to `run.json` and the checkpoint, and `token_vocabulary.json` beside it, so
+`TrainedRun` (`trained_run.py`) rebuilds it without its arguments. Train one seed per process (`--seed`).
+
+**Scoring one PR** builds its graph as the corpus was built and scores it with a run:
+
+```powershell
+python HeterogeneousGraphBuilding\graph_training\score_pr.py --pr 4455 --db-name prism_kafka_test `
+  --repo-owner apache --repo-name kafka --repo-path repos\kafka_repo --run-dir study\outputs\gnn\S9\D\seed42
+```
+
+It refuses a run whose graphs were built with other versions, schema or kind vocabulary. For a PR in the
+run's validation or test split, it shows the stored probability as a check.
+
 ## Tuning
 
 ```powershell
@@ -111,15 +154,16 @@ ready-to-run training command.
 
 ## Gotcha that matters most
 
-**`data_utils.py::_dict_to_hetero_data` copies only `x` and `edge_index`.**
+**`data_utils.py::_dict_to_hetero_data` copies only `x` and `edge_index` (legacy graphs).**
 
 The graph dict on disk carries `file.filenames`, `file.patch`, `pr.pr_numbers` and
 `author.identifiers`. **All of them are dropped at load time.** The object the model sees cannot turn
 file node 7 into a path.
 
 That is fine for training, where only tensors matter. It is blocking for explanation, because a mask
-returns node indices and nothing can name them. It is about a three-line fix and it is the first item
-in the explanation work. See `docs/EXPLAINABILITY.md` section 6.
+returns node indices and nothing can name them. Version 6 graphs keep file names, old paths, statuses,
+commit SHAs and method names, and their spans when asked (`code_graph_data.py`). See
+`docs/design/EXPLAINABILITY.md` section 10.
 
 The loader also returns `None`, dropping the graph, when the file node count is zero or any node
 type's features are empty.

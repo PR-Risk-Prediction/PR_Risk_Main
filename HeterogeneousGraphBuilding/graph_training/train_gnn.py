@@ -53,19 +53,34 @@ import logging
 import argparse
 import csv
 import hashlib
+import json
 import pickle
+import random
+import subprocess
+import time
 from pathlib import Path
 from collections import defaultdict
 
+from batching import NodeLimitBatchSampler, graph_sizes
+from code_graph_data import (CODE_GRAPH_VERSION, EDGE_TYPES, LOADER_VERSION, NODE_TYPES, node_widths,
+                             shared_config_digest)
 from data_utils import (
     PRGraphDataset,
     stratified_split,
     time_based_split,
     load_db_name_map,
 )
+from feature_groups import (
+    apply_feature_mask,
+    apply_normalisation,
+    fit_normalisation,
+    groups_to_drop,
+)
 from model_definition import HeteroGNN
 from model_train import train_epoch, evaluate
 from model_util import FocalLoss, load_checkpoint
+from run_files import repo_label
+from token_vocabulary import TOKEN_NODE_TYPES, TokenVocabulary
 import model_config as cfg
 
 from sklearn.metrics import (
@@ -76,6 +91,7 @@ from sklearn.metrics import (
     f1_score,
     precision_recall_curve,
     roc_curve,
+    roc_auc_score,
     average_precision_score,
 )
 
@@ -323,6 +339,59 @@ def split_by_pr_csv(dataset: PRGraphDataset, split_root: str):
 #     return train_data, val_data, test_data
 
 
+def _build_key(dataset):
+    """
+    What folders trained together must share: the graph version and, for version 6, the build. The
+    configuration is compared without the entries that name the repository, so that one run can train on
+    several repositories built the same way.
+    """
+    info = getattr(dataset, "build_info", None) or {}
+    return (getattr(dataset, "graph_version", None), info.get("schema_digest"), info.get("pipeline_digest"),
+            shared_config_digest(info), info.get("versions_digest"))
+
+
+def _check_unique_prs(graphs) -> None:
+    """A PR loaded twice, as when one repository's folder is given twice, would sit in its split twice."""
+    seen, repeated = set(), []
+    for g in graphs:
+        pr = _normalize_pr_number(getattr(g, "pr_number", None))
+        if pr is None:
+            continue
+        key = (_canonical_repo_key(getattr(g, "repo_name", None)), pr)
+        if key in seen:
+            repeated.append(key)
+        seen.add(key)
+    if repeated:
+        raise ValueError(f"{len(repeated)} PRs were loaded more than once, for example {repeated[:3]}. "
+                         "Give each repository's graphs once.")
+
+
+def _metrics_by_repo(details) -> dict:
+    """Test results of each repository in a run over several, beside the overall ones."""
+    repos = list(details.get("repos") or [])
+    labels, probs, preds = (np.asarray(details[k]) for k in ("labels", "probs", "preds"))
+    out = {}
+    for repo in sorted(set(repos)):
+        rows = np.array([r == repo for r in repos])
+        y = labels[rows]
+        both = len(np.unique(y)) > 1
+        out[repo] = {
+            "n": int(rows.sum()), "buggy": int(y.sum()),
+            "auc": float(roc_auc_score(y, probs[rows])) if both else None,
+            "average_precision": float(average_precision_score(y, probs[rows])) if both else None,
+            "f1": float(f1_score(y, preds[rows], pos_label=1, zero_division=0)),
+        }
+    return out
+
+
+def _repo_counts(graphs) -> dict:
+    """Graphs per repository, for the run record."""
+    counts = defaultdict(int)
+    for g in graphs:
+        counts[repo_label(getattr(g, "repo_owner", None), getattr(g, "repo_name", None))] += 1
+    return dict(sorted(counts.items()))
+
+
 def load_dataset_from_dirs(dir_string, args):
     """
     Load graphs from comma-separated directories into a single PRGraphDataset.
@@ -363,11 +432,17 @@ def load_dataset_from_dirs(dir_string, args):
             collection_name=args.collection_name,
             use_mongo=args.use_mongo
         )
+        if dataset_ref is not None and _build_key(temp_dataset) != _build_key(dataset_ref):
+            raise ValueError(
+                f"{graph_path} was not built like the folders before it (graph version, code, "
+                "configuration or tool versions differ)."
+            )
         all_graphs.extend(temp_dataset.graphs)
         if dataset_ref is None:
             dataset_ref = temp_dataset
             
     if dataset_ref:
+        _check_unique_prs(all_graphs)
         dataset_ref.graphs = all_graphs
         return dataset_ref
     return None
@@ -404,6 +479,10 @@ def _dataset_signature(source_dirs: str, args) -> str:
     resolved_dirs = _resolve_graph_dirs(source_dirs)
     for graph_dir in sorted(resolved_dirs, key=lambda p: str(p)):
         hasher.update(f"|dir={graph_dir}".encode("utf-8"))
+        if (graph_dir / "build_config.json").is_file():
+            # Version 6 folders only: a change to how code_graph_to_hetero_data reads them must
+            # invalidate a cache, the way a change to the graph files themselves already does.
+            hasher.update(f"|code-loader={LOADER_VERSION}".encode("utf-8"))
         for pkl_path in sorted(graph_dir.glob("PR_*.pkl"), key=lambda p: str(p)):
             try:
                 stat = pkl_path.stat()
@@ -509,15 +588,104 @@ def _choose_threshold_for_precision(labels, probs, target_precision):
 # Main Training Loop
 # ============================================================================
 
+def _git_sha() -> str | None:
+    try:
+        return subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=BASE_DIR, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except Exception:
+        return None
+
+
+def _write_predictions(path, split_name, details, mode="a"):
+    """
+    One row per PR, so every study metric can be recomputed later from this file. PR numbers repeat across
+    repositories, so the last column names each row's repository (owner/name).
+    """
+    new_file = not os.path.exists(path) or mode == "w"
+    repos = details.get("repos") or [""] * len(details["pr_numbers"])
+    with open(path, mode, newline="") as f:
+        writer = csv.writer(f)
+        if new_file:
+            writer.writerow(["split", "pr_number", "label", "prob_buggy", "repo"])
+        for pr, label, prob, repo in zip(details["pr_numbers"], details["labels"], details["probs"], repos):
+            writer.writerow([split_name, pr, int(label), f"{float(prob):.6f}", repo])
+
+
+def parse_relation_aggr(text: str | None) -> dict[str, str]:
+    """Relation and aggregation pairs, such as in_method=max,child_of=mean, as a dict."""
+    out = {}
+    for part in (text or "").split(","):
+        if part.strip():
+            relation, _, aggr = part.partition("=")
+            out[relation.strip()] = aggr.strip()
+    return out
+
+
+def parse_token_k(text: str | None) -> dict[str, int] | None:
+    """Sub-tokens per node: None for auto (the training split's 99th percentile), else method=16,ast=6 as a dict."""
+    if text is None or text.strip().lower() == "auto":
+        return None
+    k = {name.strip(): int(v) for name, _, v in (part.partition("=") for part in text.split(",")) if name.strip()}
+    if set(k) != set(TOKEN_NODE_TYPES):
+        raise ValueError(f"--token_k needs both node types, for example method=16,ast=6 (got {text!r})")
+    return k
+
+
+def code_model_options(args, node_feature_dims: dict, build_info: dict, vocabulary) -> dict:
+    """HeteroGNN's code-node arguments for the node types that are left after masking."""
+    return {
+        "edge_types": [e for e in EDGE_TYPES if e[0] in node_feature_dims and e[2] in node_feature_dims],
+        "hidden_dims": {"ast": args.ast_hidden_dim} if "ast" in node_feature_dims else None,
+        "relation_aggr": parse_relation_aggr(args.relation_aggr),
+        "num_kinds": int(build_info["kind_vocabulary_size"]) if "ast" in node_feature_dims else None,
+        "kind_dim": args.kind_dim,
+        "token_vocab_size": vocabulary.size if vocabulary is not None else None,
+        "token_dim": args.token_dim,
+        "ast_pool": args.ast_pool,
+    }
+
+
 def main(args, seed=None, dataset=None):
-    """Main training function"""
+    """Main training function.
+
+    With --deterministic, PyTorch may use only kernels that give the same result every time, so a seed
+    repeats exactly on the GPU too. Without it, the model's scatter sums, max aggregation and token
+    EmbeddingBag add up in an order that changes between runs: two seed-42 smoke runs of S9 on the server
+    differed by up to 0.011 in probability (27 November 2026). The earlier setting is restored after the
+    run, for callers that train more than once in one process."""
+    if not getattr(args, "deterministic", False):
+        return _train(args, seed, dataset)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")   # cuBLAS repeats exactly only with this
+    previous = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        return _train(args, seed, dataset)
+    finally:
+        torch.use_deterministic_algorithms(previous)
+
+
+def _train(args, seed=None, dataset=None):
     if seed is None:
         seed = cfg.SEED
-    
-    # Set random seeds
+    started = time.time()
+
+    # Set random seeds. Deterministic kernels so that the same seed gives the same model.
+    random.seed(seed)
     torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
     np.random.seed(seed)
-    
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
+
+    # A checkpoint left by an earlier run in the same folder must never be read back as this
+    # run's model, which is what happened when no epoch improved on the starting score.
+    os.makedirs(args.checkpoint_dir, exist_ok=True)
+    for stale in ("best_model.pt", "predictions.csv", "run.json", "normalisation.json", "token_vocabulary.json"):
+        stale_path = os.path.join(args.checkpoint_dir, stale)
+        if os.path.exists(stale_path):
+            os.remove(stale_path)
+
     # Device
     device = torch.device('cuda' if torch.cuda.is_available() and not args.no_cuda else 'cpu')
     logger.info(f"Using device: {device}")
@@ -533,6 +701,19 @@ def main(args, seed=None, dataset=None):
     logger.info(f"Total graphs before validation: {len(dataset)}")
     train_data, val_data, test_data = None, None, None
 
+    # Version 6 graphs carry method and ast nodes. Everything below that depends on it is switched on
+    # here, and a run on legacy graphs takes exactly the path it always took.
+    code_nodes = getattr(dataset, "graph_version", None) == CODE_GRAPH_VERSION
+    build_info = getattr(dataset, "build_info", None) or {}
+    if code_nodes and any(getattr(g, "_normalised", False) for g in dataset.graphs):
+        raise RuntimeError(
+            "These graphs were already normalised by an earlier run in this process. "
+            "Train code-node graphs one seed per process (--seed)."
+        )
+    if args.readout is None:
+        args.readout = cfg.CODE_READOUT if code_nodes else cfg.READOUT
+    checked_types = list(NODE_TYPES) if code_nodes else ['pr', 'commit', 'file', 'author']
+
     # ========================================================================
     # FEATURE DIMENSION VALIDATION (for both explicit and stratified splits)
     # ========================================================================
@@ -540,7 +721,7 @@ def main(args, seed=None, dataset=None):
     # Get node feature dimensions from first graph
     sample_graph = dataset[0]
     node_feature_dims = {}
-    for node_type in ['pr', 'commit', 'file', 'author']:
+    for node_type in checked_types:
         if node_type in sample_graph.node_types:
             x = sample_graph[node_type].x
             # Handle both 1D (single node) and 2D (multiple nodes) cases
@@ -556,7 +737,7 @@ def main(args, seed=None, dataset=None):
     inconsistent_details = []
     
     for i, graph in enumerate(dataset.graphs if hasattr(dataset, 'graphs') else dataset):
-        for node_type in ['pr', 'commit', 'file', 'author']:
+        for node_type in checked_types:
             if node_type in graph.node_types:
                 x = graph[node_type].x
                 expected_dim = node_feature_dims[node_type]
@@ -606,6 +787,9 @@ def main(args, seed=None, dataset=None):
         
     else:
         logger.info("✓ All feature dimensions are consistent")
+    if code_nodes and node_feature_dims != node_widths(build_info):
+        # The build record says whether the PR, commit and file nodes carry the 768 text embedding columns.
+        raise ValueError(f"Version 6 graphs must have widths {node_widths(build_info)}, got {node_feature_dims}")
     
     # ========================================================================
     # CREATE SPLITS (if using graph_dir)
@@ -646,12 +830,60 @@ def main(args, seed=None, dataset=None):
         )
     
     # ========================================================================
+    # NORMALISE AND MASK (statistics from the training split only)
+    # ========================================================================
+
+    norm_stats = None
+    if args.normalize == "train":
+        norm_stats = fit_normalisation(train_data)
+        for graph in list(train_data) + list(val_data) + list(test_data):
+            apply_normalisation(graph, norm_stats)
+        with open(os.path.join(args.checkpoint_dir, "normalisation.json"), "w") as f:
+            json.dump(norm_stats, f)
+        logger.info("Normalised numeric features with statistics fitted on %s training graphs", len(train_data))
+    elif code_nodes:
+        logger.warning("Version 6 graphs without --normalize train: method and ast counts reach thousands")
+
+    dropped_groups = groups_to_drop(
+        (args.drop_groups or "").split(","),
+        (args.keep_groups or "").split(",") if args.keep_groups else None,
+        code_nodes=code_nodes,
+    )
+
+    # The token vocabulary is fitted on the training split, like the normalisation, and every graph gets
+    # its token ids before the groups are removed.
+    vocabulary, token_coverage = None, None
+    if code_nodes and "identifiers" not in dropped_groups and not {"method", "ast"} <= set(dropped_groups):
+        vocabulary = TokenVocabulary.fit(train_data, size=args.token_vocab_size, k=parse_token_k(args.token_k))
+        vocabulary.save(Path(args.checkpoint_dir) / "token_vocabulary.json")
+        for graph in list(train_data) + list(val_data) + list(test_data):
+            vocabulary.apply(graph)
+        token_coverage = {name: vocabulary.coverage(data)
+                          for name, data in (("train", train_data), ("val", val_data), ("test", test_data))}
+        logger.info("Token vocabulary: %s ids, tokens per node %s, coverage %s",
+                    vocabulary.size, vocabulary.k, token_coverage)
+        # The ids are all the model needs. A saved dataset cache keeps the raw tokens.
+        for graph in list(train_data) + list(val_data) + list(test_data):
+            if "code_tokens" in graph:
+                del graph.code_tokens
+
+    if dropped_groups:
+        for graph in list(train_data) + list(val_data) + list(test_data):
+            apply_feature_mask(graph, dropped_groups)
+        logger.info("Removed feature groups: %s", dropped_groups)
+    if code_nodes:
+        node_feature_dims = {t: w for t, w in node_feature_dims.items() if t not in dropped_groups}
+
+    # ========================================================================
     # CREATE DATA LOADERS
     # ========================================================================
-    
-    label_dist = dataset.get_label_distribution()
-    logger.info(f"Label distribution (Reference): {label_dist}")
-    
+
+    # Class weights come from the training split alone. They were computed over the whole
+    # dataset, which let the test labels shape the loss.
+    train_labels = [int(g.y.item()) for g in train_data]
+    label_dist = {0: train_labels.count(0), 1: train_labels.count(1)}
+    logger.info(f"Label distribution (training split): {label_dist}")
+
     dl_kwargs = _loader_kwargs(args, device)
     logger.info(
         "DataLoader settings: num_workers=%s, prefetch_factor=%s, pin_memory=%s, persistent_workers=%s",
@@ -660,15 +892,30 @@ def main(args, seed=None, dataset=None):
         bool(dl_kwargs.get('pin_memory', False)),
         bool(dl_kwargs.get('persistent_workers', False)),
     )
-    train_loader = DataLoader(
-        train_data, batch_size=args.batch_size, shuffle=True, **dl_kwargs
-    )
-    val_loader = DataLoader(
-        val_data, batch_size=args.batch_size, shuffle=False, **dl_kwargs
-    )
-    test_loader = DataLoader(
-        test_data, batch_size=args.batch_size, shuffle=False, **dl_kwargs
-    )
+    if code_nodes:
+        def node_limited(data, shuffle):
+            sampler = NodeLimitBatchSampler(
+                graph_sizes(data), batch_size=args.batch_size, max_nodes=args.max_batch_nodes, shuffle=shuffle,
+                generator=torch.Generator().manual_seed(seed) if shuffle else None,
+            )
+            return DataLoader(data, batch_sampler=sampler, **dl_kwargs)
+
+        train_loader = node_limited(train_data, True)
+        val_loader = node_limited(val_data, False)
+        test_loader = node_limited(test_data, False)
+        logger.info("Batches per epoch, at most %s graphs and %s nodes each: train %s, val %s, test %s",
+                    args.batch_size, args.max_batch_nodes, len(train_loader), len(val_loader), len(test_loader))
+    else:
+        train_loader = DataLoader(
+            train_data, batch_size=args.batch_size, shuffle=True,
+            generator=torch.Generator().manual_seed(seed), **dl_kwargs
+        )
+        val_loader = DataLoader(
+            val_data, batch_size=args.batch_size, shuffle=False, **dl_kwargs
+        )
+        test_loader = DataLoader(
+            test_data, batch_size=args.batch_size, shuffle=False, **dl_kwargs
+        )
     
     # Initialize model
     model = HeteroGNN(
@@ -679,6 +926,8 @@ def main(args, seed=None, dataset=None):
         dropout=args.dropout,
         conv_type=args.conv_type,
         sage_aggr=args.sage_aggr,
+        readout=args.readout,
+        **(code_model_options(args, node_feature_dims, build_info, vocabulary) if code_nodes else {}),
     ).to(device)
 
     
@@ -735,13 +984,19 @@ def main(args, seed=None, dataset=None):
     # Create checkpoint directory
     os.makedirs(args.checkpoint_dir, exist_ok=True)
     
-    # Training loop
-    best_val_f1 = 0.0  # Changed to F1 as primary metric
+    # Training loop. Starting below any reachable F1 means the first epoch always writes a
+    # checkpoint, so a run whose F1 never rises above 0 still evaluates its own model.
+    best_val_f1 = -1.0
+    best_epoch = None
     patience_counter = 0
+    epoch_seconds = []
+    if device.type == 'cuda':
+        torch.cuda.reset_peak_memory_stats(device)
     
     logger.info("Starting training...")
     for epoch in range(1, args.epochs + 1):
         logger.info(f"\nEpoch {epoch}/{args.epochs}")
+        epoch_started = time.time()
         
         # Train
         train_loss, train_acc = train_epoch(model, train_loader, optimizer, criterion, device)
@@ -757,12 +1012,15 @@ def main(args, seed=None, dataset=None):
             f"Val ROC-AUC: {val_metrics['auc']:.4f}"
         )
         
+        epoch_seconds.append(round(time.time() - epoch_started, 2))
+
         # Learning rate scheduling (use PR-AUC)
         scheduler.step(val_metrics['f1'])
         
         # Save best model based on F1
         if val_metrics['f1'] > best_val_f1:
             best_val_f1 = val_metrics['f1']
+            best_epoch = epoch
             patience_counter = 0
             
             checkpoint_path = os.path.join(args.checkpoint_dir, 'best_model.pt')
@@ -771,7 +1029,8 @@ def main(args, seed=None, dataset=None):
                 'model_state_dict': model.state_dict(),
                 'optimizer_state_dict': optimizer.state_dict(),
                 'val_f1': best_val_f1,
-                'val_recall': val_metrics['recall']
+                'val_recall': val_metrics['recall'],
+                **({'model_config': model.config} if code_nodes else {}),
             }, checkpoint_path)
             logger.info(f"Saved best model to {checkpoint_path} (F1: {best_val_f1:.4f}, Recall: {val_metrics['recall']:.4f})")
         else:
@@ -983,7 +1242,45 @@ def main(args, seed=None, dataset=None):
             f.write(f"PR curve: {pr_path}\n")
     
     logger.info(f"Test results saved to {results_file}")
-    
+
+    # Per-PR predictions for validation and test, and a record of the run.
+    predictions_path = os.path.join(args.checkpoint_dir, "predictions.csv")
+    val_details = evaluate(model, val_loader, criterion, device, return_details=True)
+    _write_predictions(predictions_path, "val", val_details, mode="w")
+    _write_predictions(predictions_path, "test", test_metrics, mode="a")
+    run_record = {
+        "seed": seed,
+        "git_sha": _git_sha(),
+        "args": {k: v for k, v in vars(args).items()},
+        "dropped_groups": dropped_groups,
+        "node_feature_dims": node_feature_dims,
+        "n_train": len(train_data),
+        "n_val": len(val_data),
+        "n_test": len(test_data),
+        "train_label_distribution": label_dist,
+        "best_epoch": best_epoch,
+        "best_val_f1": best_val_f1,
+        "test": {k: float(test_metrics[k]) for k in ("accuracy", "precision", "recall", "f1", "auc")},
+        "test_average_precision": None if avg_precision is None else float(avg_precision),
+        "seconds": round(time.time() - started, 1),
+        "repos": _repo_counts(list(train_data) + list(val_data) + list(test_data)),
+    }
+    if len(run_record["repos"]) > 1:
+        run_record["test_by_repo"] = _metrics_by_repo(test_metrics)
+    if code_nodes:
+        run_record.update({
+            "graph_version": CODE_GRAPH_VERSION,
+            "build_info": build_info,
+            "model_config": model.config,
+            "token_coverage": token_coverage,
+            "batches_per_epoch": len(train_loader),
+            "epoch_seconds": epoch_seconds,
+            "peak_gpu_mb": round(torch.cuda.max_memory_allocated(device) / 1e6, 1) if device.type == 'cuda' else None,
+        })
+    with open(os.path.join(args.checkpoint_dir, "run.json"), "w") as f:
+        json.dump(run_record, f, indent=2, default=str)
+    logger.info("Predictions saved to %s, run record to run.json", predictions_path)
+
     # Return test metrics for multi-seed evaluation
     return {
         'loss': test_metrics['loss'],
@@ -999,7 +1296,7 @@ def main(args, seed=None, dataset=None):
 # CLI
 # ============================================================================
 
-if __name__ == '__main__':
+def make_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description='Train Heterogeneous GNN for PR Bug Prediction')
     
     # Data
@@ -1069,6 +1366,9 @@ if __name__ == '__main__':
                        help='Directory to save checkpoints')
     parser.add_argument('--no_cuda', action='store_true',
                        help='Disable CUDA')
+    parser.add_argument('--deterministic', action='store_true',
+                       help='Use only GPU kernels that repeat exactly, so the same seed gives the same run. '
+                            'Somewhat slower. The study passes it for version 6 graphs')
     
     # Model hyperparameters (override model_config defaults)
     parser.add_argument('--hidden_dim', type=int, default=cfg.HIDDEN_DIM)
@@ -1087,6 +1387,37 @@ if __name__ == '__main__':
         choices=['mean', 'max', 'lstm'],
         help='Aggregator for SAGEConv (used when conv_type=sage)',
     )
+    parser.add_argument(
+        '--readout',
+        type=str,
+        default=None,
+        choices=['pr_only', 'per_type'],
+        help=(
+            'How the graph is reduced to one vector. pr_only reads the main PR '
+            'node alone, which is the inherited behaviour and the default for '
+            'legacy graphs. per_type pools every node type separately, is '
+            'required for method/ast nodes to contribute at all, and is the '
+            'default for version 6 graphs.'
+        ),
+    )
+
+    # Code nodes (graph version 6, docs/studies/S9_BUILD_PLAN.md). Ignored for legacy graphs.
+    parser.add_argument('--ast_hidden_dim', type=int, default=cfg.AST_HIDDEN_DIM,
+                        help='Hidden width of ast nodes, narrower than the others because there are so many')
+    parser.add_argument(
+        '--relation_aggr', type=str, default=','.join(f'{k}={v}' for k, v in cfg.RELATION_AGGR.items()),
+        help='SAGE aggregation per relation, e.g. in_method=max (others use --sage_aggr)',
+    )
+    parser.add_argument('--max_batch_nodes', type=int, default=cfg.MAX_BATCH_NODES,
+                        help='A batch closes before it would pass this many nodes')
+    parser.add_argument('--token_vocab_size', type=int, default=cfg.TOKEN_VOCAB_SIZE,
+                        help='Most common training-split sub-tokens kept in the vocabulary')
+    parser.add_argument('--token_k', type=str, default='auto',
+                        help="Sub-tokens kept per node: 'auto' (training split 99th percentile) or method=K,ast=K")
+    parser.add_argument('--token_dim', type=int, default=cfg.TOKEN_DIM, help='Width of the sub-token bag')
+    parser.add_argument('--kind_dim', type=int, default=cfg.KIND_DIM, help='Width of the ast kind embedding')
+    parser.add_argument('--ast_pool', choices=['mean', 'max', 'both'], default='both',
+                        help='Pool ast nodes by mean, max or both in the per-type readout')
 
     # Training hyperparameters
     parser.add_argument('--lr', type=float, default=cfg.LR)
@@ -1157,8 +1488,29 @@ if __name__ == '__main__':
         ),
     )
 
-    args = parser.parse_args()
+    # Study options (docs/studies/EMPIRICAL_STUDY_DESIGN.md)
+    parser.add_argument(
+        '--seed', type=int, default=None,
+        help='Run once with this seed, instead of the model_config seed loop.',
+    )
+    parser.add_argument(
+        '--normalize', type=str, default='none', choices=['none', 'train'],
+        help='train: z-score the numeric node features with statistics from the training split only.',
+    )
+    parser.add_argument(
+        '--drop_groups', type=str, default='',
+        help='Comma-separated feature groups to remove (see feature_groups.py), e.g. author_history,size',
+    )
+    parser.add_argument(
+        '--keep_groups', type=str, default='',
+        help='Comma-separated feature groups to keep; every other group is removed.',
+    )
 
+    return parser
+
+
+def resolve_loss_args(args) -> None:
+    """Check the threshold options and settle which loss the flags ask for, in place."""
     if args.decision_threshold is not None:
         if not (0.0 <= args.decision_threshold <= 1.0):
             raise ValueError("--decision_threshold must be between 0 and 1")
@@ -1205,11 +1557,18 @@ if __name__ == '__main__':
             if args.class_weight is None:
                 args.class_weight = False
     
+
+if __name__ == '__main__':
+    args = make_parser().parse_args()
+    resolve_loss_args(args)
+
     logger.info("Loading dataset once for this run...")
     preloaded_dataset = load_source_dataset(args)
 
     # Multi-seed evaluation support
-    if cfg.NUM_SEEDS > 1:
+    if args.seed is not None:
+        main(args, seed=args.seed, dataset=preloaded_dataset)
+    elif cfg.NUM_SEEDS > 1:
         logger.info(f"\n{'='*80}")
         logger.info(
             "Running multi-seed evaluation with %s different seeds",

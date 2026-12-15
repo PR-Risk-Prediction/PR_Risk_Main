@@ -1,0 +1,12 @@
+reason_code,decision,meaning
+ACCEPT_EXPLICIT_FIX,accepted,Explicit fixing language and matching problem-repair evidence
+ACCEPT_COMMIT_MATCH,accepted,Fixing commit belongs to the merged PR and text is consistent
+ACCEPT_CONTEXT_MATCH,accepted,Reference plus issue and PR context clearly establish the repair
+REJECT_REFERENCE_ONLY,rejected,Jira key is mentioned but the PR does not fix the issue
+REJECT_UNMERGED,rejected,PR is not merged
+REJECT_NON_DEFECT,rejected,Issue is outside the initial defect-focused scope
+REJECT_INSUFFICIENT_TEXT,rejected,Problem or repair evidence is too sparse
+REJECT_ENTANGLED,rejected,Distinct unrelated problems cannot be separated reliably
+REJECT_DUPLICATE,rejected,Duplicate or backport would over-count the same evidence
+UNCLEAR_NEEDS_CONTEXT,unclear,Additional source evidence or another PR is required
+

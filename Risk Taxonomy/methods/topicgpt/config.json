@@ -1,0 +1,11 @@
+{
+  "provider": "gemini",
+  "api_key_env": "GEMINI_API_KEY",
+  "generation_model": "gemini-3.8-flash",
+  "assignment_model": "gemini-3.5-flash-lite",
+  "max_chars_per_document": 6000,
+  "temperature": 0.0,
+  "request_delay_seconds": 1.0,
+  "max_retries": 4,
+  "retry_delay_seconds": 2.0
+}

@@ -1,0 +1,142 @@
+{
+ "A/author_history_only": [
+  "assembly_timing",
+  "text",
+  "intent",
+  "tests",
+  "size",
+  "change_shape",
+  "file_type",
+  "embeddings",
+  "siblings"
+ ],
+ "A/full": [],
+ "A/no_author_history": [
+  "author_history"
+ ],
+ "A/no_process": [
+  "author_history",
+  "assembly_timing",
+  "text",
+  "intent"
+ ],
+ "A/no_size": [
+  "size"
+ ],
+ "A/process_only": [
+  "tests",
+  "size",
+  "change_shape",
+  "file_type",
+  "embeddings",
+  "siblings"
+ ],
+ "A/size_only": [
+  "author_history",
+  "assembly_timing",
+  "text",
+  "intent",
+  "tests",
+  "change_shape",
+  "file_type",
+  "embeddings",
+  "siblings"
+ ],
+ "B/no_embeddings": [
+  "embeddings"
+ ],
+ "B/no_siblings": [
+  "siblings"
+ ],
+ "GROUPS": {
+  "assembly_timing": {
+   "author": [
+    7
+   ],
+   "commit": [
+    3,
+    4
+   ],
+   "pr": [
+    1
+   ]
+  },
+  "author_history": {
+   "author": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+   ]
+  },
+  "change_shape": {
+   "commit": [
+    5,
+    6,
+    7,
+    8,
+    9
+   ],
+   "file": [
+    5,
+    6,
+    7,
+    8
+   ]
+  },
+  "file_type": {
+   "file": [
+    2,
+    3,
+    4,
+    9
+   ]
+  },
+  "intent": {
+   "pr": [
+    12
+   ]
+  },
+  "size": {
+   "commit": [
+    0,
+    1,
+    2
+   ],
+   "file": [
+    0,
+    1
+   ],
+   "pr": [
+    0,
+    6,
+    7
+   ]
+  },
+  "tests": {
+   "pr": [
+    2,
+    3,
+    4,
+    5
+   ]
+  },
+  "text": {
+   "pr": [
+    8,
+    9,
+    10,
+    11
+   ]
+  }
+ },
+ "NUMERIC_DIMS": {
+  "author": 8,
+  "commit": 10,
+  "file": 10,
+  "pr": 13
+ }
+}

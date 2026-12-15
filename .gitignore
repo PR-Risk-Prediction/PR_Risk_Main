@@ -199,7 +199,7 @@ cython_debug/
 #   that can be found at https://github.com/github/gitignore/blob/main/Global/VisualStudioCode.gitignore
 #   and can be added to the global gitignore or merged into this file. However, if you prefer, 
 #   you could uncomment the following to ignore the entire vscode folder
-# .vscode/
+.vscode/
 # Temporary file for partial code execution
 tempCodeRunnerFile.py
 
@@ -234,6 +234,7 @@ szz_unleashed/
 graphs/
 checkpoints/
 artifacts/
+temp/
 tuning_results/
 visualizations/
 dataset_cache*.pkl
@@ -259,6 +260,23 @@ Multi-Label-pipeline/ML_Label_Input_*.csv
 *.archive
 mongodb_backups/
 
+# Risk-taxonomy generated datasets and model outputs live in Google Drive.
+# Keep only configuration, schemas, scripts, and documentation in Git.
+/Risk Taxonomy/data/
+/Risk Taxonomy/raw/
+/Risk Taxonomy/reports/
+/Risk Taxonomy/review/candidates/
+/Risk Taxonomy/method_inputs/
+/Risk Taxonomy/outputs/
+/Risk Taxonomy/methods/**/.venv/
+/Risk Taxonomy/methods/**/.cache/
+/Risk Taxonomy/methods/**/outputs/
+/Risk Taxonomy/methods/**/official_repo/
+/.taxonomy-staging-*/
+
 # NOTE: deliberately NOT ignoring *.csv wholesale. The previous project did,
 # which is why none of its labelled data was ever committed. Ignore the
 # directories that hold generated data instead, so real datasets can be tracked.
+
+# Temporary audit directories
+.audit_tmp_*/

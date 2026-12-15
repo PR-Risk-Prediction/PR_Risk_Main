@@ -1,0 +1,5 @@
+episode_id,analysis_text,split,project,jira_key,link_review_status
+synthetic-1,"Problem: Login requests could bypass an authorization check. Repair: Validate the user's role before allowing the operation.",discovery,synthetic,SYN-1,accepted
+synthetic-2,"Problem: A database scan made requests take several seconds. Repair: Add an index and avoid scanning every record.",discovery,synthetic,SYN-2,accepted
+synthetic-3,"Problem: Duplicated parsing branches were difficult to modify safely. Repair: Extract one shared parser and add focused tests.",discovery,synthetic,SYN-3,accepted
+synthetic-4,"Problem: Recovery lost the most recent checkpoint after a worker restart. Repair: Persist checkpoint metadata before acknowledging completion.",discovery,synthetic,SYN-4,accepted
