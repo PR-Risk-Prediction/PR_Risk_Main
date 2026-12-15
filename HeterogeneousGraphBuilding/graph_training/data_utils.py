@@ -19,6 +19,15 @@ from torch_geometric.data import HeteroData
 from tqdm import tqdm
 from sklearn.model_selection import train_test_split
 
+from code_graph_data import (
+    BuildIdentity,
+    CODE_GRAPH_VERSION,
+    build_info_of,
+    check_one_build,
+    code_graph_to_hetero_data,
+    is_code_graph,
+)
+
 logger = logging.getLogger(__name__)
 _PR_CREATED_AT_CACHE: Dict[tuple, Dict[int, Any]] = {}
 
@@ -48,6 +57,9 @@ class PRGraphDataset:
         """
         self.use_mongo = use_mongo
         self.graphs: List[HeteroData] = []
+        # Set once, below, if every loaded graph is a version 6 one of a single build.
+        self.graph_version: str | None = None
+        self.build_info: Dict[str, Any] | None = None
 
         if use_mongo:
             logger.info("Loading graphs from MongoDB: %s.%s", db_name, collection_name)
@@ -58,6 +70,12 @@ class PRGraphDataset:
             cursor = collection.find({})
             skipped_count = 0
             for doc in tqdm(cursor, desc="Loading graphs from MongoDB"):
+                if doc.get("graph_version") == CODE_GRAPH_VERSION and "pickle_path" in doc:
+                    raise ValueError(
+                        f"{db_name}.{collection_name} holds version 6 index rows, not graphs "
+                        "(build_all_graphs.py --code-nodes keeps graphs only as pickles). "
+                        "Train with --graph_dir instead of --use_mongo."
+                    )
                 graph_dict = self._mongo_doc_to_dict(doc)
                 hetero_data = self._dict_to_hetero_data(graph_dict)
 
@@ -79,14 +97,33 @@ class PRGraphDataset:
             pkl_files = sorted(graph_dir_path.glob("PR_*.pkl"))
 
             skipped_count = 0
+            saw_legacy = False
+            code_identities: Dict[str, BuildIdentity] = {}
+            first_code_build: Dict[str, Any] | None = None
             for pkl_file in tqdm(pkl_files, desc="Loading graphs from pickle"):
                 with open(pkl_file, "rb") as f:
                     graph_dict = pickle.load(f)
+                if is_code_graph(graph_dict):
+                    code_identities[str(pkl_file)] = BuildIdentity.of(graph_dict)
+                    if first_code_build is None:
+                        first_code_build = build_info_of(graph_dict)
+                else:
+                    saw_legacy = True
                 hetero_data = self._dict_to_hetero_data(graph_dict)
                 if hetero_data is None:
                     skipped_count += 1
                     continue
                 self.graphs.append(hetero_data)
+
+            if code_identities and saw_legacy:
+                raise ValueError(
+                    f"{graph_dir_path} mixes legacy and version 6 graphs. Point --graph_dir at a "
+                    "folder of only one version."
+                )
+            if code_identities:
+                check_one_build(code_identities)   # raises if the folder mixes builds
+                self.graph_version = CODE_GRAPH_VERSION
+                self.build_info = first_code_build
 
             logger.info("Loaded %s graphs from pickle files", len(self.graphs))
             if skipped_count > 0:
@@ -137,6 +174,9 @@ class PRGraphDataset:
 
         Returns None if graph has empty/invalid features.
         """
+        if is_code_graph(graph_dict):
+            return code_graph_to_hetero_data(graph_dict)
+
         data = HeteroData()
 
         data.pr_number = graph_dict.get("pr_number")

@@ -247,6 +247,11 @@ class DualAPIFetcher:
                         'changes': file_data.get('changes', 0),
                         'patch': file_data.get('patch', ''),
                         'blob_url': file_data.get('blob_url'),
+                        # Only present when status == 'renamed'. Without it the
+                        # before-side version of a renamed file cannot be located,
+                        # so the rename reads as a pure addition and fabricates a
+                        # large false edit script. KNOWN_ISSUES.md issue 26.
+                        'previous_filename': file_data.get('previous_filename'),
                     }
                     files.append(file_info)
                 

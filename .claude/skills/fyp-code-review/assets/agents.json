@@ -1,0 +1,36 @@
+{
+  "how_to_add": "One entry per agent. name is how it is shown in every header. aliases are other spellings an agent might pass with --agent. icon_url is null until someone adds the agent's icon: a 64 by 64 PNG under docs/assets/ in the repo, linked with a URL pinned to the commit that added it. See README.md, section Add your agent's icon.",
+  "fallback_emoji": "🤖",
+  "agents": [
+    {
+      "name": "Claude Code",
+      "aliases": ["claude", "claude-code", "claude code cli"],
+      "icon_url": "https://github.com/PR-Risk-Prediction/PR_Risk_Main/raw/f8c730d10f9da3118107fe7c4f16f046e81a6c72/docs/assets/claude-icon.png",
+      "icon_alt": "Claude"
+    },
+    {
+      "name": "Codex",
+      "aliases": ["openai codex", "codex cli", "codex-cli"],
+      "icon_url": null,
+      "icon_alt": "Codex"
+    },
+    {
+      "name": "GitHub Copilot",
+      "aliases": ["copilot", "github copilot agent", "copilot cli"],
+      "icon_url": null,
+      "icon_alt": "Copilot"
+    },
+    {
+      "name": "Gemini CLI",
+      "aliases": ["gemini", "gemini-cli"],
+      "icon_url": null,
+      "icon_alt": "Gemini"
+    },
+    {
+      "name": "Cursor",
+      "aliases": ["cursor agent"],
+      "icon_url": null,
+      "icon_alt": "Cursor"
+    }
+  ]
+}

@@ -51,7 +51,7 @@ python FeatureExtraction/comprehensive_feature_extractor.py \
 tokenisation. The only code-adjacent features are filename and extension flags that never read file
 contents. A binary "will this break" signal can ride on process features; telling *security* from
 *performance* from *maintainability* plausibly cannot. That gap is the reason for the AST work, and
-it is set out in `docs/EXTENDING_THE_GNN.md`.
+it is set out in `docs/design/EXTENDING_THE_GNN.md`.
 
 ### Leakage control worth protecting
 
@@ -110,6 +110,6 @@ review metrics and sentiment. See the second table in [KNOWN_ISSUES.md](../KNOWN
 
 ## Full detail
 
-`docs/FEATURE_EXTRACTION.md` is the complete catalogue: all 134 features by group, label provenance,
+`docs/inherited/FEATURE_EXTRACTION.md` is the complete catalogue: all 134 features by group, label provenance,
 leakage controls, and measured data-quality rates. Section 12 covers what code-level features would
 add.

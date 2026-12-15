@@ -232,6 +232,12 @@ def load_datasets_cached(args):
         logger.info(f"Loading dataset from {args.graph_dir}...")
         dataset = load_dataset_from_dirs(args.graph_dir, args)
 
+    if getattr(dataset, "graph_version", None) is not None:
+        raise ValueError(
+            "tune_hyperparameters.py supports legacy graphs only. It would tune a model that ignores the "
+            "method and ast nodes of these version 6 graphs. Train them with train_gnn.py."
+        )
+
     db_name_map = load_db_name_map(args.db_name_map)
     train_dataset, val_dataset, _ = time_based_split(
         dataset,
@@ -382,6 +388,10 @@ def objective(trial, args):
         dropout=dropout,
         conv_type=conv_type,
         sage_aggr=sage_aggr,
+        # Fixed for the whole study, never tuned. The readout defines the arm,
+        # so tuning it would mix architecture selection with hyperparameters
+        # and neither result could be read.
+        readout=getattr(args, "readout", "pr_only"),
     ).to(device)
     
     # ============================================================================

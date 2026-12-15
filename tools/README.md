@@ -1,7 +1,8 @@
-# `tools/` — collection export helpers
+# `tools/`: helpers run by hand
 
-Two scripts for getting MongoDB collections out as CSV. Not part of any pipeline stage; run them by
-hand when you need a flat file.
+Two scripts get MongoDB collections out as CSV. They are not part of any pipeline stage. Run them by
+hand when you need a flat file. `fetch_pr_refs.py` gets the PR heads into a local clone, which graphs with
+method and AST nodes need. `measure_ast_corpus.py` is the first corpus measurement of the AST extraction.
 
 ## Where they plug in
 
@@ -11,6 +12,16 @@ ML_Label_Input_*  ──►  export_collection_to_csv_flatten  ──►  Multi-
 ```
 
 The second one is the bridge into `Multi-Label-pipeline/`, which reads CSV rather than MongoDB.
+
+## `fetch_pr_refs.py`
+
+Fetches `refs/pull/N/head` from GitHub into a clone, under `refs/prrisk/pr/<n>`. A PR is opened from a fork,
+so its commits are not in a normal clone, and after a squash merge they never arrive. Version 6 graph
+builds read both versions of every changed file from such a clone.
+
+```bash
+python tools/fetch_pr_refs.py --repo-path repos/kafka_repo
+```
 
 ## `export_collection_to_csv.py`
 

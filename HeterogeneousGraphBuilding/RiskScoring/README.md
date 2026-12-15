@@ -96,6 +96,6 @@ by paths that do not exist here.
 
 ## Fit with the wider design
 
-The calibration and banding here are reused directly by the explanation report. Layer 0 of that
-report is the verdict with a calibrated confidence band, and it comes from these two scripts rather
-than being rebuilt. See `docs/EXPLAINABILITY.md` section 9.
+The calibration and banding here are reused directly by the explanation component. They fix the
+thresholds a counterfactual must cross and the bands the report shows, rather than being rebuilt.
+See `docs/design/EXPLAINABILITY.md` sections 7 and 12.
