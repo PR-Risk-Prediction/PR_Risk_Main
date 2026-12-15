@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/pr-risk-taxonomy/manifest.schema.json",
+  "title": "PR risk taxonomy dataset manifest",
+  "type": "object",
+  "required": ["dataset_version", "snapshot_date", "generated_at", "corpus_status", "source_scope", "preparation", "files"],
+  "properties": {
+    "dataset_version": {"type": "string"},
+    "snapshot_date": {"type": "string"},
+    "generated_at": {"type": "string"},
+    "corpus_status": {"type": "string"},
+    "source_scope": {"type": "array"},
+    "preparation": {"type": "object"},
+    "files": {"type": "array"}
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://local/pr-risk-taxonomy/episode.schema.json",
+  "title": "Provisional PR risk episode",
+  "type": "object",
+  "required": ["episode_id", "dataset_version", "project", "jira_key", "fixing_prs", "model_text", "quality_flags", "related_group_id", "split"],
+  "properties": {
+    "episode_id": {"type": "string", "minLength": 8},
+    "dataset_version": {"type": "string"},
+    "project": {"type": "string"},
+    "jira_key": {"type": "string"},
+    "created_at": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"},
+    "resolved_at": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"},
+    "collected_at": {"type": ["string", "null"], "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"},
+    "fixing_prs": {"type": "array", "minItems": 1},
+    "model_text": {"type": "string", "minLength": 1},
+    "quality_flags": {"type": "array"},
+    "related_group_id": {"type": "string"},
+    "split": {"enum": ["discovery", "development", "held_out_evaluation"]},
+    "link_review_status": {"enum": ["pending", "accepted", "rejected", "mixed"]}
+  },
+  "additionalProperties": true
+}
