@@ -13,6 +13,17 @@ spec.loader.exec_module(llm_itl_runner)
 
 
 class LLMITLRunnerTests(unittest.TestCase):
+    def test_auto_quantization_uses_4bit_for_16_gib_gpu(self):
+        sixteen_gib = 16 * 1024**3
+        self.assertEqual(
+            llm_itl_runner.resolve_quantization_mode("auto", sixteen_gib),
+            "4bit",
+        )
+        self.assertEqual(
+            llm_itl_runner.resolve_quantization_mode("none", sixteen_gib),
+            "none",
+        )
+
     def test_parse_final_ntm_and_llm_topics(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

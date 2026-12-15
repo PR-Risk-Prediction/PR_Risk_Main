@@ -10,8 +10,10 @@ import os
 import platform
 import runpy
 import shutil
+import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -56,6 +58,15 @@ def parse_args() -> argparse.Namespace:
         default="refine_labelTokenProbs",
     )
     parser.add_argument("--llm", default="meta-llama/Meta-Llama-3-8B-Instruct")
+    parser.add_argument(
+        "--llm-quantization",
+        choices=("auto", "4bit", "8bit", "none"),
+        default="auto",
+        help=(
+            "Instruction-LLM loading mode. auto uses 4-bit NF4 on GPUs with "
+            "20 GiB or less and unquantized FP16 on larger GPUs."
+        ),
+    )
     parser.add_argument("--llm-itl", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
@@ -79,6 +90,134 @@ class Tee:
     def flush(self) -> None:
         for stream in self.streams:
             stream.flush()
+
+
+def verify_huggingface_model_access(model_id: str) -> dict[str, Any]:
+    """Verify gated-model access without exposing or persisting the token."""
+    try:
+        from huggingface_hub import get_token, model_info
+    except ImportError as error:
+        raise RuntimeError(
+            "huggingface_hub is missing. Rerun setup.sh before using --llm-itl."
+        ) from error
+
+    environment_token = os.getenv("HF_TOKEN", "").strip()
+    token = environment_token or get_token()
+    token_source = (
+        "HF_TOKEN_environment"
+        if environment_token
+        else "huggingface_cached_login"
+        if token
+        else "anonymous"
+    )
+    try:
+        info = model_info(model_id, token=token or None)
+    except Exception as error:
+        message = str(error)
+        if token:
+            message = message.replace(token, "[REDACTED]")
+        raise RuntimeError(
+            f"Cannot access Hugging Face model {model_id!r}. Accept the model licence "
+            "with the same account, then run '.venv/bin/hf auth login' on this server. "
+            f"Hub response: {message[:800]}"
+        ) from error
+    return {
+        "model_id": str(getattr(info, "id", model_id)),
+        "access_verified": True,
+        "token_source": token_source,
+    }
+
+
+def resolve_quantization_mode(requested: str, total_vram_bytes: int) -> str:
+    """Resolve auto mode deterministically from the selected GPU's memory."""
+    if requested != "auto":
+        return requested
+    total_vram_gib = total_vram_bytes / (1024**3)
+    return "4bit" if total_vram_gib <= 20.0 else "none"
+
+
+class _QuantizedCudaShim:
+    """Make the official trailing `.cuda()` a no-op for a device-mapped model."""
+
+    def __init__(self, model: Any) -> None:
+        self.model = model
+
+    def cuda(self, *_args: Any, **_kwargs: Any) -> Any:
+        return self.model
+
+
+@contextmanager
+def quantized_llm_loader(mode: str, device_index: int):
+    """Temporarily add bitsandbytes loading to the official model loader.
+
+    The official repository calls ``from_pretrained(...).cuda()``. Quantized
+    Transformers models are already placed by ``device_map`` and must not be
+    moved again, so the small shim consumes that final call. No official source
+    file is edited.
+    """
+    if mode == "none":
+        yield
+        return
+
+    try:
+        import torch
+        from transformers import AutoModelForCausalLM, BitsAndBytesConfig
+    except ImportError as error:
+        raise RuntimeError(
+            "Quantized LLM loading requires transformers, accelerate and bitsandbytes. "
+            "Rerun setup.sh."
+        ) from error
+
+    if mode == "4bit":
+        quantization_config = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=torch.float16,
+        )
+    elif mode == "8bit":
+        quantization_config = BitsAndBytesConfig(load_in_8bit=True)
+    else:
+        raise ValueError(f"Unsupported resolved quantization mode: {mode}")
+
+    had_local_attribute = "from_pretrained" in AutoModelForCausalLM.__dict__
+    local_attribute = AutoModelForCausalLM.__dict__.get("from_pretrained")
+    original_from_pretrained = AutoModelForCausalLM.from_pretrained
+
+    def patched_from_pretrained(*model_args: Any, **model_kwargs: Any) -> Any:
+        model_kwargs["quantization_config"] = quantization_config
+        model_kwargs["device_map"] = {"": device_index}
+        model_kwargs["low_cpu_mem_usage"] = True
+        model_kwargs["torch_dtype"] = torch.float16
+        loaded = original_from_pretrained(*model_args, **model_kwargs)
+        print(
+            f"Loaded instruction LLM with {mode} bitsandbytes quantization; "
+            f"memory footprint={loaded.get_memory_footprint() / (1024**3):.2f} GiB"
+        )
+        return _QuantizedCudaShim(loaded)
+
+    AutoModelForCausalLM.from_pretrained = staticmethod(patched_from_pretrained)
+    try:
+        yield
+    finally:
+        if had_local_attribute:
+            setattr(AutoModelForCausalLM, "from_pretrained", local_attribute)
+        else:
+            delattr(AutoModelForCausalLM, "from_pretrained")
+
+
+def official_repo_commit() -> str:
+    """Return the exact official revision used by this run when available."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(OFFICIAL_REPO), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
 
 
 def prepare_dataset(args: argparse.Namespace, output: Path, dataset_name: str) -> dict[str, Any]:
@@ -151,7 +290,11 @@ def prepare_dataset(args: argparse.Namespace, output: Path, dataset_name: str) -
     }
 
 
-def run_official(args: argparse.Namespace, output: Path, preparation: dict[str, Any]) -> dict[str, str]:
+def run_official(
+    args: argparse.Namespace,
+    output: Path,
+    preparation: dict[str, Any],
+) -> dict[str, Any]:
     import torch
 
     if not OFFICIAL_REPO.is_dir():
@@ -163,6 +306,25 @@ def run_official(args: argparse.Namespace, output: Path, preparation: dict[str, 
         )
     if args.llm_itl and args.llm_steps >= args.epochs:
         raise ValueError("--llm-steps must be smaller than --epochs to retain an NTM warm-up stage")
+
+    device_index = torch.cuda.current_device()
+    device_properties = torch.cuda.get_device_properties(device_index)
+    total_vram_bytes = int(device_properties.total_memory)
+    quantization_mode = (
+        resolve_quantization_mode(args.llm_quantization, total_vram_bytes)
+        if args.llm_itl
+        else "not_used"
+    )
+    if args.llm_itl:
+        print(
+            f"GPU: {device_properties.name}; VRAM={total_vram_bytes / (1024**3):.2f} GiB; "
+            f"LLM quantization={quantization_mode}"
+        )
+        if quantization_mode == "none" and total_vram_bytes / (1024**3) <= 20.0:
+            print(
+                "WARNING: unquantized Llama-3-8B is likely to exceed this GPU's memory. "
+                "Use --llm-quantization 4bit."
+            )
 
     dataset_name = preparation["dataset_name"]
     official_dataset = OFFICIAL_REPO / "datasets" / f"{dataset_name}.mat"
@@ -201,7 +363,7 @@ def run_official(args: argparse.Namespace, output: Path, preparation: dict[str, 
         with log_path.open("w", encoding="utf-8", newline="\n") as log_handle:
             with contextlib.redirect_stdout(Tee(sys.__stdout__, log_handle)), contextlib.redirect_stderr(
                 Tee(sys.__stderr__, log_handle)
-            ):
+            ), quantized_llm_loader(quantization_mode, device_index):
                 runpy.run_path(str(script), run_name="__main__")
     finally:
         sys.argv = original_argv
@@ -214,6 +376,11 @@ def run_official(args: argparse.Namespace, output: Path, preparation: dict[str, 
         "checkpoint_directory": str(OFFICIAL_REPO / "save_models" / run_name),
         "training_log": str(log_path),
         "official_dataset": str(official_dataset),
+        "official_commit": official_repo_commit(),
+        "gpu_name": device_properties.name,
+        "gpu_vram_gib": round(total_vram_bytes / (1024**3), 3),
+        "llm_quantization_requested": args.llm_quantization if args.llm_itl else "not_used",
+        "llm_quantization_resolved": quantization_mode,
     }
 
 
@@ -292,6 +459,11 @@ def main() -> None:
         raise ValueError("--topics must be between 2 and 100")
     if args.epochs < 1 or args.topic_words < 2:
         raise ValueError("--epochs must be positive and --topic-words must be at least 2")
+    huggingface_access = (
+        verify_huggingface_model_access(args.llm)
+        if args.llm_itl and not args.prepare_only
+        else None
+    )
     output = create_run_directory(args.output_root, "prepare" if args.prepare_only else "train")
     dataset_name = f"{DATASET_PREFIX}_{output.name.split('_', 1)[0]}"
     started = time.perf_counter()
@@ -321,6 +493,8 @@ def main() -> None:
             "refine_weight": args.refine_weight,
             "instruction": args.instruction,
             "llm": args.llm if args.llm_itl else None,
+            "llm_quantization_requested": args.llm_quantization if args.llm_itl else "not_used",
+            "huggingface_access": huggingface_access,
             "seed": args.seed,
             "official_outputs": official,
             "elapsed_seconds": round(time.perf_counter() - started, 3),

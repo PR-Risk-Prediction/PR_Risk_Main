@@ -19,25 +19,39 @@ The runner defaults to **five topics**, matching the intended 4–6-label predic
 - Linux CUDA server for training
 - Python 3.9, Git and sufficient disk space
 - CUDA-enabled PyTorch compatible with the server driver
-- GPU memory for the instruction model; Llama 3 8B is the default
+- A 16 GiB NVIDIA GPU is sufficient for the default Llama 3 8B model when
+  `--llm-quantization 4bit` is used
 - Internet access for the model, GloVe and Python dependencies
 - Hugging Face access/token if the selected model is gated
 - No OpenAI or Gemini API key
+
+The adapter does not edit the authors' source code. For 4-bit and 8-bit runs it
+temporarily intercepts the official `from_pretrained(...).cuda()` call, loads
+the instruction model through bitsandbytes on the selected GPU, and leaves the
+NVDM and Optimal-Transport refinement implementation unchanged.
 
 CPU preparation works without CUDA. The authors' NVDM code calls `.cuda()` directly, so both the NVDM baseline and LLM-ITL training require CUDA.
 
 ## 1. Put the dataset on the server
 
-From the server:
+The dataset and generated outputs should stay outside Git. With the current
+server layout:
 
 ```bash
-mkdir -p ~/taxonomy_data
+DATASET="$HOME/FYP_PR_Risk/risk-taxonomy-results/taxonomy data/episodes.csv"
+RESULTS="$HOME/FYP_PR_Risk/risk-taxonomy-results/taxonomy_results/llm_itl"
+mkdir -p "$RESULTS"
+test -f "$DATASET" && echo "Dataset found: $DATASET"
 ```
 
-From local PowerShell, using your configured SSH alias:
+The quotes are required because `taxonomy data` contains a space. If the CSV
+has a different name, change only the final component of `DATASET`.
+
+If the dataset has not yet been copied, run this from local PowerShell using
+the configured SSH alias:
 
 ```powershell
-scp "C:\My_Works\FYP\Taxonomy Dataset\data\prrt-20261125-v0.2.0-analysis-v2\episodes.csv" "uom-server:~/taxonomy_data/episodes.csv"
+scp "C:\My_Works\FYP\Taxonomy Dataset\data\prrt-20261125-v0.2.0-analysis-v2\episodes.csv" "uom-server:~/FYP_PR_Risk/risk-taxonomy-results/taxonomy data/episodes.csv"
 ```
 
 ## 2. Set up on the CUDA server
@@ -45,32 +59,55 @@ scp "C:\My_Works\FYP\Taxonomy Dataset\data\prrt-20261125-v0.2.0-analysis-v2\epis
 ```bash
 cd ~/FYP_PR_Risk/PR_Risk_Main/'Risk Taxonomy'/methods/llm_itl
 bash setup.sh
-DATASET="$HOME/taxonomy_data/episodes.csv"
 .venv/bin/python -c 'import torch; print("CUDA:", torch.cuda.is_available()); print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "No CUDA GPU")'
 ```
 
 The command must show `CUDA: True`. If PyTorch cannot see the GPU, install the CUDA build recommended by the official PyTorch selector for that server before continuing.
 
-For gated Llama access:
+For gated Llama access, first accept the model licence at
+`https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct` using the same
+Hugging Face account. Then authenticate interactively:
 
 ```bash
 .venv/bin/hf auth login
+.venv/bin/hf auth whoami
 ```
 
-Accept the model licence in the same Hugging Face account first.
+The login stores the token in the current Linux user's Hugging Face cache.
+Transformers automatically reads it when downloading the model. The token is
+not part of the dataset, prompts, model training, or `run_metadata.json`.
+
+An alternative for a temporary job or container is to set `HF_TOKEN` as a
+secret environment variable before launching the run. Never commit a token,
+put it in `.env.example`, or include it directly in a shared shell script.
+
+Hugging Face authentication is per machine and operating-system user. A login
+performed on the Windows laptop is not copied to the Linux server. If local
+model access is also needed, run the following separately in local PowerShell:
+
+```powershell
+cd "C:\My_Works\FYP\PR_Risk_Prediction_Main\Risk Taxonomy\methods\llm_itl"
+.\setup.ps1
+.\.venv\Scripts\hf.exe auth login
+.\.venv\Scripts\hf.exe auth whoami
+```
+
+The Windows login is used only by local downloads/runs; the server login is
+used by server downloads/runs. It is safe to use the same Hugging Face account,
+but each machine keeps its own cached credential.
 
 ## 3. Validate the data preparation
 
 This step does not train a model and can run on CPU:
 
 ```bash
-bash run.sh --input "$DATASET" --prepare-only --max-train-docs 500 --max-test-docs 100 --topics 5 --vocabulary-size 3000 --allow-pending-review
+bash run.sh --input "$DATASET" --prepare-only --max-train-docs 500 --max-test-docs 100 --topics 5 --vocabulary-size 3000 --allow-pending-review --output-root "$RESULTS"
 ```
 
 Inspect the latest preparation folder:
 
 ```bash
-RUN=$(find outputs -maxdepth 1 -type d -name '*_prepare' | sort | tail -1)
+RUN=$(find "$RESULTS" -maxdepth 1 -type d -name '*_prepare' | sort | tail -1)
 echo "$RUN"
 ls -lh "$RUN"
 python -m json.tool "$RUN/run_metadata.json" | less
@@ -83,7 +120,7 @@ The preparation result contains `prepared/*.mat`, `vocabulary.json`, train/test 
 This verifies CUDA, official training, checkpoints and topic export without loading the instruction LLM:
 
 ```bash
-bash run.sh --input "$DATASET" --max-train-docs 500 --max-test-docs 100 --topics 5 --epochs 5 --batch-size 100 --allow-pending-review
+bash run.sh --input "$DATASET" --max-train-docs 500 --max-test-docs 100 --topics 5 --epochs 5 --batch-size 100 --allow-pending-review --output-root "$RESULTS"
 ```
 
 ## 5. Run a small real LLM-ITL test
@@ -97,8 +134,14 @@ tmux new -s llm_itl
 Then run:
 
 ```bash
-bash run.sh --input "$DATASET" --max-train-docs 500 --max-test-docs 100 --topics 5 --epochs 10 --llm-steps 3 --batch-size 100 --inference-batch-size 2 --llm "meta-llama/Meta-Llama-3-8B-Instruct" --llm-itl --allow-pending-review
+bash run.sh --input "$DATASET" --max-train-docs 500 --max-test-docs 100 --topics 5 --epochs 10 --llm-steps 3 --batch-size 100 --inference-batch-size 1 --llm "meta-llama/Meta-Llama-3-8B-Instruct" --llm-quantization 4bit --llm-itl --allow-pending-review --output-root "$RESULTS"
 ```
+
+For a 16 GiB server, `4bit` NF4 with inference batch size `1` is the safe
+starting configuration. `--llm-quantization auto` resolves to the same mode on
+this GPU. Use `8bit` or `none` only as declared comparison experiments after
+checking available memory; unquantized Llama 3 8B is unlikely to fit alongside
+the NVDM and generation scores.
 
 Detach without stopping the run using `Ctrl+B`, then `D`. Reconnect later with:
 
@@ -111,7 +154,7 @@ The first seven epochs are NTM warm-up and the final three include LLM refinemen
 ## 6. Inspect the latest training result
 
 ```bash
-RUN=$(find outputs -maxdepth 1 -type d -name '*_train' | sort | tail -1)
+RUN=$(find "$RESULTS" -maxdepth 1 -type d -name '*_train' | sort | tail -1)
 echo "$RUN"
 ls -lh "$RUN"
 sed -n '1,20p' "$RUN/topics.csv"
@@ -136,7 +179,7 @@ Result files:
 | `train_manifest.json` | Exact discovery episodes used for training |
 | `test_manifest.json` | Exact development/held-out episodes prepared for separate validation; the official trainer does not consume them |
 | `vocabulary.json` | Frozen discovery vocabulary |
-| `run_metadata.json` | Settings, dataset checksums, warm-up/refinement epochs and official paths |
+| `run_metadata.json` | Settings, dataset checksums, warm-up/refinement epochs, GPU, quantization mode, non-secret Hugging Face access source and exact official commit |
 
 Model checkpoints remain in the ignored `official_repo/save_models/<run-name>/` directory because they can be large. Their exact location is recorded in `run_metadata.json`.
 
@@ -145,7 +188,7 @@ Model checkpoints remain in the ignored `official_repo/save_models/<run-name>/` 
 Only after the small test is stable:
 
 ```bash
-bash run.sh --input "$DATASET" --max-train-docs 0 --max-test-docs 0 --test-split development --topics 5 --epochs 50 --llm-steps 10 --batch-size 200 --inference-batch-size 2 --llm-itl --allow-pending-review
+bash run.sh --input "$DATASET" --max-train-docs 0 --max-test-docs 0 --test-split development --topics 5 --epochs 50 --llm-steps 10 --batch-size 200 --inference-batch-size 1 --llm-quantization 4bit --llm-itl --allow-pending-review --output-root "$RESULTS"
 ```
 
 `--max-train-docs 0` means all discovery episodes. Compare declared topic-count and training configurations using topic quality, stability and independent human review. Do not describe the prepared development matrix as an official model score because the released trainer does not read it.
@@ -155,7 +198,7 @@ bash run.sh --input "$DATASET" --max-train-docs 0 --max-test-docs 0 --test-split
 After all choices are frozen:
 
 ```bash
-bash run.sh --input "$DATASET" --prepare-only --max-train-docs 0 --max-test-docs 0 --test-split held_out_evaluation --topics 5 --allow-pending-review
+bash run.sh --input "$DATASET" --prepare-only --max-train-docs 0 --max-test-docs 0 --test-split held_out_evaluation --topics 5 --allow-pending-review --output-root "$RESULTS"
 ```
 
 This freezes the held-out episode list and Bag-of-Words representation for your separately documented validation. Do not retrain or tune the topic model after examining held-out evidence. The final discovered taxonomy remains the `topics.csv` from Section 7.
