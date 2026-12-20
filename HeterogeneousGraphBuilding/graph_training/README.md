@@ -158,8 +158,16 @@ train together. A build that declares nothing is read exactly as before, and the
 | Option | Meaning |
 |---|---|
 | `--feature_spec spec.toml` | the inputs each node type keeps, by name (`graph_schema.numeric_columns`). The others are zeroed after normalisation, as a dropped group is. The run record keeps the removed columns, and a reloaded run removes them again |
+| `--standardize_code_text` | puts the code's embeddings on the scale of the other inputs (below) |
 | `--drop_groups stmt` | removes an extra node type |
 | `--drop_groups code_text` | zeroes the embeddings of file diffs, method diffs and extra code nodes, and keeps every number: what the model reads of the code's text. `TrainedRun.without_code_text` does the same for graphs already prepared |
+
+**What standardising does.** For every column, take the mean away and divide by the standard deviation, both measured
+on the training graphs. Each column then varies by about 1, whatever its original size. `--normalize train` does this
+for the plain numbers only. CodeBERT's columns vary by about 0.007, some 150 times less, so the model hardly sees a
+difference between two diffs. With `--standardize_code_text` every embedding column of file diffs, method diffs and
+extra code nodes is treated like the numbers. It adds no information and does not change CodeBERT. The statistics are
+kept in `normalisation.json`, so a reloaded run applies the same ones. PR text and commit messages stay as they are.
 
 `score_pr.py` builds graphs without extras, so it refuses a run trained on them unless `--graph-file` names a
 graph that has them.

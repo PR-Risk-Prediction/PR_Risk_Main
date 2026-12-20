@@ -76,6 +76,7 @@ from feature_groups import (
     apply_feature_mask,
     apply_normalisation,
     column_mask,
+    fit_code_text,
     fit_normalisation,
     groups_to_drop,
     read_feature_spec,
@@ -856,8 +857,16 @@ def _train(args, seed=None, dataset=None):
     # ========================================================================
 
     norm_stats = None
+    standardize_text = getattr(args, "standardize_code_text", False)
+    if standardize_text and args.normalize != "train":
+        raise ValueError("--standardize_code_text needs --normalize train: its statistics come from the training split")
     if args.normalize == "train":
         norm_stats = fit_normalisation(train_data, widths)
+        if standardize_text:
+            fitted = fit_code_text(train_data, norm_stats, widths)
+            if not fitted:
+                raise ValueError("--standardize_code_text: these graphs hold no embedding of the code")
+            logger.info("Standardised each embedding column of the code's text on: %s", ", ".join(fitted))
         for graph in list(train_data) + list(val_data) + list(test_data):
             apply_normalisation(graph, norm_stats)
         with open(os.path.join(args.checkpoint_dir, "normalisation.json"), "w") as f:
@@ -1528,6 +1537,12 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--normalize', type=str, default='none', choices=['none', 'train'],
         help='train: z-score the numeric node features with statistics from the training split only.',
+    )
+    parser.add_argument(
+        '--standardize_code_text', action='store_true',
+        help="Z-score each embedding column of the code's text too (file diffs, method diffs, extra code nodes), "
+             'with statistics from the training split. Needs --normalize train. Without it those columns are so '
+             'small beside the other inputs that the model does not use them.',
     )
     parser.add_argument(
         '--drop_groups', type=str, default='',

@@ -24,7 +24,7 @@ import graph_schema as gs
 from code_graph_data import BuildIdentity, GraphMismatch, check_one_build, code_graph_to_hetero_data
 from data_utils import PRGraphDataset
 from feature_groups import (CODE_TEXT, apply_column_mask, apply_feature_mask, apply_normalisation, column_mask,
-                            fit_normalisation, groups_to_drop, read_feature_spec)
+                            fit_code_text, fit_normalisation, groups_to_drop, read_feature_spec)
 from model_definition import HeteroGNN
 from trained_run import TrainedRun
 
@@ -140,6 +140,22 @@ class Masks(unittest.TestCase):
         self.assertTrue(torch.allclose(extra.mean(dim=0), torch.zeros(2), atol=1e-5))
         self.assertTrue(torch.equal(self.graphs[0]["method"].x[:, 39:], before))
 
+    def test_code_text_is_standardised_only_when_asked(self):
+        plain = fit_normalisation(self.graphs, self.widths)
+        stats = fit_normalisation(self.graphs, self.widths)
+        self.assertEqual(fit_code_text(self.graphs, stats, self.widths), ["method", "stmt"])   # no file embeddings here
+        copies = [g.clone() for g in self.graphs]
+        for g, c in zip(self.graphs, copies):
+            apply_normalisation(g, stats)
+            apply_normalisation(c, plain)
+        for t in ("method", "stmt"):
+            w = self.widths[t]
+            x, before = (torch.cat([g[t].x for g in gs_]) for gs_ in (self.graphs, copies))
+            torch.testing.assert_close(x[:, w:].mean(0), torch.zeros(EMB), atol=1e-5, rtol=0)
+            torch.testing.assert_close(x[:, w:].std(0, unbiased=False), torch.ones(EMB), atol=1e-5, rtol=0)
+            torch.testing.assert_close(x[:, :w], before[:, :w])                                # the numbers as before
+        torch.testing.assert_close(self.graphs[0]["pr"].x, copies[0]["pr"].x)
+
     def test_code_text_keeps_every_number(self):
         g = self.graphs[0]
         wanted = {t: g[t].x[:, :self.widths[t]].clone() for t in ("method", "stmt")}
@@ -249,6 +265,19 @@ class Training(TrainingFixture):
                 pickle.dump(g, f)
         _, changed = self.reload(out, folder)
         self.assertLess(run.check(changed), 2e-6)
+
+    def test_a_run_with_standardised_code_text_reloads_to_its_own_scores(self):
+        folder = self.graphs(extended)
+        out, record = self.train(folder, "--drop_groups", "ast,identifiers", "--standardize_code_text", epochs=1)
+        self.assertTrue(record["args"]["standardize_code_text"])
+        run, graphs = self.reload(out, folder)
+        self.assertEqual(len(run.stats["stmt"]["embedding"]["mean"]), EMB)
+        self.assertLess(run.check(graphs), 2e-6)
+
+    def test_standardising_needs_embeddings(self):
+        folder = self.graphs(lambda n: code_graph_dict(seed=n, n_file=2, label=n % 2, pr_number=n))
+        with self.assertRaisesRegex(ValueError, "no embedding of the code"):
+            self.train(folder, "--standardize_code_text", epochs=1)
 
     def test_a_spec_that_adds_a_column_the_graphs_lack_is_refused(self):
         folder = self.graphs(lambda n: code_graph_dict(seed=n, n_file=2, label=n % 2, pr_number=n))

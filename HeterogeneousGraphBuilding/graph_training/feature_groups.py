@@ -145,7 +145,7 @@ def apply_feature_mask(graph, dropped: Iterable[str], widths: Mapping[str, int] 
             _zero_embeddings(graph, widths or base, widths or NUMERIC_DIMS)
             continue
         if name == CODE_TEXT:
-            _zero_embeddings(graph, widths or base, ["file", "method", *extra_types])
+            _zero_embeddings(graph, widths or base, _code_text_types(widths))
             continue
         if name in ("method", "ast") or name in extra_types:
             _remove_node_type(graph, name)
@@ -282,10 +282,42 @@ def _fit_code_normalisation(graphs) -> Dict[str, Dict[str, List[float]]]:
     return stats
 
 
+def _code_text_types(widths: Mapping[str, int] | None) -> List[str]:
+    """The node types whose embedding is the code's text: file diffs, method diffs and extra code nodes."""
+    return ["file", "method", *(t for t in (widths or {}) if t not in NODE_TYPES)]
+
+
+def fit_code_text(graphs, stats: Dict[str, dict], widths: Mapping[str, int] | None = None) -> List[str]:
+    """
+    Add to `stats` the mean and standard deviation of each embedding column of the code's text, from the given
+    (training) graphs, for apply_normalisation to standardise. Returns the node types that have one.
+
+    CodeBERT's columns vary by about 0.007 over file diffs, while the standardised numbers beside them vary by 1,
+    and a GNN trained on them as they are does not use them (model study, 20 December 2026). One graph at a time in
+    float64, because a corpus has tens of thousands of these rows.
+    """
+    base = {**NUMERIC_DIMS, **CODE_NUMERIC_DIMS}
+    fitted = []
+    for node_type in _code_text_types(widths):
+        start = (widths or base)[node_type]
+        blocks = [g[node_type].x for g in graphs if node_type in g.node_types and g[node_type].x.numel() > 0
+                  and g[node_type].x.size(1) > start]
+        if not blocks:
+            continue
+        n = sum(x.size(0) for x in blocks)
+        mean = sum(x[:, start:].double().sum(dim=0) for x in blocks) / n
+        std = (sum(((x[:, start:].double() - mean) ** 2).sum(dim=0) for x in blocks) / n).sqrt()
+        std = torch.where(std < 1e-8, torch.ones_like(std), std)
+        stats.setdefault(node_type, {"mean": [], "std": []})["embedding"] = {
+            "start": start, "mean": mean.tolist(), "std": std.tolist()}
+        fitted.append(node_type)
+    return fitted
+
+
 def apply_normalisation(graph, stats: Dict[str, Dict[str, List[float]]]) -> None:
     """
     Z-score the numeric columns of one graph in place, after the signed log of the columns the statistics
-    name (code nodes only). Embedding columns are left alone.
+    name (code nodes only). Embedding columns are left alone, unless the statistics hold theirs (fit_code_text).
     """
     if getattr(graph, "_normalised", False):
         return
@@ -299,4 +331,8 @@ def apply_normalisation(graph, stats: Dict[str, Dict[str, List[float]]]) -> None
         mean = torch.tensor(s["mean"], dtype=graph[node_type].x.dtype)
         std = torch.tensor(s["std"], dtype=graph[node_type].x.dtype)
         graph[node_type].x[:, :width] = (graph[node_type].x[:, :width] - mean) / std
+        if s.get("embedding"):
+            x, e = graph[node_type].x, s["embedding"]
+            mean, std = (torch.tensor(e[k], dtype=x.dtype) for k in ("mean", "std"))
+            x[:, e["start"]:] = (x[:, e["start"]:] - mean) / std
     graph._normalised = True
