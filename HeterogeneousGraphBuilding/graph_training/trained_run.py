@@ -21,7 +21,8 @@ import numpy as np
 import torch
 from torch_geometric.loader import DataLoader
 
-from feature_groups import apply_feature_mask, apply_normalisation
+from feature_groups import CODE_TEXT, apply_column_mask, apply_feature_mask, apply_normalisation
+from graph_schema import numeric_widths
 from model_definition import HeteroGNN
 from model_util import load_checkpoint
 from run_files import choose_threshold, prediction_keys, read_predictions, repo_label, spans_repos
@@ -35,6 +36,10 @@ def device_for(no_cuda: bool = False) -> torch.device:
 
 
 class TrainedRun:
+    # What runs made before feature specs and extras have: nothing removed by name, the usual widths.
+    removed_columns: Dict[str, List[int]] = {}
+    widths: Optional[Dict[str, int]] = None
+
     def __init__(self, path: Path, device: torch.device):
         self.path = Path(path)
         record = json.loads((self.path / "run.json").read_text())
@@ -42,6 +47,10 @@ class TrainedRun:
         self.args = record["args"]
         self.seed = record["seed"]
         self.dropped = record.get("dropped_groups") or []
+        # A run with a feature spec keeps the columns it removed, as indices per node type.
+        self.removed_columns = (record.get("feature_spec") or {}).get("removed") or {}
+        # Numeric columns per node type, when the run's build declared extras (graph_schema.extras).
+        self.widths = numeric_widths(record.get("build_info")) if record.get("model_config") else None
         self.device = device
         # Runs on version 6 graphs record how their model was built. Earlier runs are rebuilt from
         # their arguments, exactly as before.
@@ -77,7 +86,19 @@ class TrainedRun:
             if self.vocabulary is not None:
                 self.vocabulary.apply(g)
             if self.dropped:
-                apply_feature_mask(g, self.dropped)
+                apply_feature_mask(g, self.dropped, self.widths)
+            if self.removed_columns:
+                apply_column_mask(g, self.removed_columns)
+
+    def without_code_text(self, graphs: List) -> List:
+        """
+        Copies of prepared graphs with the code's text zeroed (feature_groups.CODE_TEXT): the embeddings of file
+        diffs, method diffs and extra code nodes. Scoring them shows how much the model reads the code.
+        """
+        copies = [g.clone() for g in graphs]
+        for g in copies:
+            apply_feature_mask(g, [CODE_TEXT], self.widths)
+        return copies
 
     @torch.no_grad()
     def score(self, graphs: List, batch_size: int = 64) -> np.ndarray:

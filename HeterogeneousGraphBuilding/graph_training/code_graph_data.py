@@ -36,6 +36,10 @@ from graph_schema import (  # noqa: E402
     EDGE_TYPES,
     NODE_TYPES,
     NODE_WIDTHS,
+    extras,
+    extras_digest,
+    graph_edge_types,
+    graph_node_types,
     is_code_graph,
     node_widths,
     schema_digest,
@@ -105,8 +109,11 @@ def validate_code_graph(graph: dict) -> None:
             f"schema_digest {build.get('schema_digest')!r} does not match this code's {schema_digest()!r}. "
             "The graph was built with an incompatible version of graph_schema.py; rebuild it.")
     widths = node_widths(build)
-    sizes = {t: _check_widths(graph, t, widths) for t in NODE_TYPES}
-    for edge_type in EDGE_TYPES:
+    for name in extras(build)["node_types"]:
+        if name not in graph:
+            raise GraphMismatch(f"the build record declares {name} nodes, but the graph has no {name} store")
+    sizes = {t: _check_widths(graph, t, widths) for t in graph_node_types(build)}
+    for edge_type in graph_edge_types(build):
         _check_edge(graph, edge_type, sizes)
     ast_kind = np.asarray(graph["ast"]["kind"]) if sizes["ast"] else np.zeros(0)
     vocab_size = build.get("kind_vocabulary_size")
@@ -147,7 +154,7 @@ def code_graph_to_hetero_data(graph: dict, *, bookkeeping: bool = False, validat
         data.pr_created_at = graph.get("pr_created_at")
 
     widths = node_widths(graph["build"])
-    for node_type in NODE_TYPES:
+    for node_type in graph_node_types(graph["build"]):
         store = graph[node_type]
         x = np.asarray(store["x"], dtype=np.float32).reshape(store["num_nodes"], widths[node_type])
         data[node_type].x = torch.from_numpy(x.copy())
@@ -171,8 +178,13 @@ def code_graph_to_hetero_data(graph: dict, *, bookkeeping: bool = False, validat
             np.asarray(graph["ast"]["after_span"], dtype=np.int32).copy())
         data["method"].file_index = torch.from_numpy(np.asarray(graph["method"]["file_index"], dtype=np.int64))
         data["ast"].file_index = torch.from_numpy(np.asarray(graph["ast"]["file_index"], dtype=np.int64))
+        for name in extras(graph["build"])["node_types"]:
+            # Where each extra node sits (its source line and method), for the explainer, never a feature.
+            for key in ("lines", "method_index"):
+                if key in graph[name]:
+                    data[name][key] = torch.from_numpy(np.asarray(graph[name][key], dtype=np.int64).copy())
 
-    for edge_type in EDGE_TYPES:
+    for edge_type in graph_edge_types(graph["build"]):
         edge_index = np.asarray(graph[edge_type]["edge_index"], dtype=np.int64) if edge_type in graph else \
             np.zeros((2, 0), dtype=np.int64)
         data[edge_type].edge_index = torch.from_numpy(edge_index.reshape(2, -1).copy())
@@ -221,15 +233,17 @@ class BuildIdentity:
     pipeline_digest: str
     config_digest: str
     versions_digest: str
+    extras: str = ""                 # graph_schema.extras_digest: "" for a build that declares none
 
     @classmethod
     def of(cls, graph: dict) -> "BuildIdentity":
         build = graph.get("build") or {}
         return cls(schema_digest=build.get("schema_digest"), pipeline_digest=build.get("pipeline_digest"),
-                  config_digest=build.get("config_digest"), versions_digest=build.get("versions_digest"))
+                  config_digest=build.get("config_digest"), versions_digest=build.get("versions_digest"),
+                  extras=extras_digest(build))
 
-    def key(self) -> Tuple[str, str, str, str]:
-        return (self.schema_digest, self.pipeline_digest, self.config_digest, self.versions_digest)
+    def key(self) -> Tuple[str, str, str, str, str]:
+        return (self.schema_digest, self.pipeline_digest, self.config_digest, self.versions_digest, self.extras)
 
 
 def check_one_build(identities: Dict[str, BuildIdentity]) -> BuildIdentity:
@@ -237,7 +251,7 @@ def check_one_build(identities: Dict[str, BuildIdentity]) -> BuildIdentity:
     Every identity must be the same one build, or raise naming a couple of the files that disagree. A
     dataset trains one model on one pipeline; mixed pipelines would be a silent confound.
     """
-    distinct: Dict[Tuple[str, str, str, str], List[str]] = {}
+    distinct: Dict[Tuple[str, str, str, str, str], List[str]] = {}
     for path, identity in identities.items():
         distinct.setdefault(identity.key(), []).append(path)
     if len(distinct) > 1:

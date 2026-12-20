@@ -110,7 +110,8 @@ class CompareBuilds(unittest.TestCase):
 
     def test_what_changes_the_features_is_refused(self):
         changes = ({"schema_digest": "x"}, {"graph_version": "7"}, {"versions": {"lizard": "1.24.0"}},
-                   {"config": {"ast_nodes_for_added_files": True}}, {"kind_vocabulary_digest": "x"})
+                   {"config": {"ast_nodes_for_added_files": True}}, {"kind_vocabulary_digest": "x"},
+                   {"extras": {"pr_columns": ["files_changed"]}}, {"extras": {"method_embedding_dim": 768}})
         for change in changes:
             with self.subTest(change=change), self.assertRaises(score_pr.Mismatch):
                 score_pr.compare_builds(RUN_INFO, {**RUN_INFO, **change})

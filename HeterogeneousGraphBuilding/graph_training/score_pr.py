@@ -34,7 +34,7 @@ for folder in (PACKAGE, PACKAGE / "graph_building"):
         sys.path.append(str(folder))                    # appended: never shadows a module of this folder
 
 from code_graph_data import build_info_of, code_graph_to_hetero_data, shared_config_digest  # noqa: E402
-from graph_schema import CODE_GRAPH_VERSION, NODE_TYPES, is_code_graph  # noqa: E402
+from graph_schema import CODE_GRAPH_VERSION, NODE_TYPES, extras_digest, is_code_graph  # noqa: E402
 from run_files import repo_label  # noqa: E402
 from trained_run import TrainedRun, device_for  # noqa: E402
 
@@ -66,6 +66,10 @@ def compare_builds(run_info: dict, graph_info: dict) -> List[str]:
     for package in sorted(set(ours) | set(theirs)):
         if ours.get(package) != theirs.get(package):
             problems.append(f"{package}: run {ours.get(package)!r}, graph {theirs.get(package)!r}")
+    ours, theirs = extras_digest(run_info), extras_digest(graph_info)
+    if ours != theirs:
+        problems.append(f"extra inputs (graph_schema.extras): run {ours or 'none'}, graph {theirs or 'none'}. The "
+                        "model study builds them, not this script; score such a run with --graph-file")
     if problems:
         raise Mismatch("the run's graphs were built differently: " + "; ".join(problems))
     warnings = [f"{k} differs from the run's (run {run_info.get(k)!r}, graph {graph_info.get(k)!r})"
