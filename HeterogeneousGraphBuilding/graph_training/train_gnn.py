@@ -62,8 +62,9 @@ from pathlib import Path
 from collections import defaultdict
 
 from batching import NodeLimitBatchSampler, graph_sizes
-from code_graph_data import (CODE_GRAPH_VERSION, EDGE_TYPES, LOADER_VERSION, NODE_TYPES, node_widths,
-                             shared_config_digest)
+from code_graph_data import (CODE_GRAPH_VERSION, LOADER_VERSION, node_widths, shared_config_digest)
+from graph_schema import (extras, extras_digest, graph_edge_types, graph_node_types, numeric_columns,
+                          numeric_widths)
 from data_utils import (
     PRGraphDataset,
     stratified_split,
@@ -71,10 +72,13 @@ from data_utils import (
     load_db_name_map,
 )
 from feature_groups import (
+    apply_column_mask,
     apply_feature_mask,
     apply_normalisation,
+    column_mask,
     fit_normalisation,
     groups_to_drop,
+    read_feature_spec,
 )
 from model_definition import HeteroGNN
 from model_train import train_epoch, evaluate
@@ -347,7 +351,7 @@ def _build_key(dataset):
     """
     info = getattr(dataset, "build_info", None) or {}
     return (getattr(dataset, "graph_version", None), info.get("schema_digest"), info.get("pipeline_digest"),
-            shared_config_digest(info), info.get("versions_digest"))
+            shared_config_digest(info), info.get("versions_digest"), extras_digest(info))
 
 
 def _check_unique_prs(graphs) -> None:
@@ -632,10 +636,24 @@ def parse_token_k(text: str | None) -> dict[str, int] | None:
     return k
 
 
+def resolve_feature_spec(path: str, build_info: dict) -> dict:
+    """
+    A feature spec file against the columns these graphs hold: what it keeps, and the columns it removes as
+    indices per node type. Refuses a spec that adds PR columns the graphs were built without.
+    """
+    spec = read_feature_spec(path)
+    missing = [n for n in spec["add"]["pr"] if n not in extras(build_info)["pr_columns"]]
+    if missing:
+        raise ValueError(f"{path} adds PR columns the graphs do not hold: {missing}. Build the graphs with them "
+                         "first (model-study, representations/pr-extras).")
+    return {"path": str(path), **spec, "removed": column_mask(numeric_columns(build_info), spec["keep"])}
+
+
 def code_model_options(args, node_feature_dims: dict, build_info: dict, vocabulary) -> dict:
     """HeteroGNN's code-node arguments for the node types that are left after masking."""
     return {
-        "edge_types": [e for e in EDGE_TYPES if e[0] in node_feature_dims and e[2] in node_feature_dims],
+        "edge_types": [e for e in graph_edge_types(build_info)
+                       if e[0] in node_feature_dims and e[2] in node_feature_dims],
         "hidden_dims": {"ast": args.ast_hidden_dim} if "ast" in node_feature_dims else None,
         "relation_aggr": parse_relation_aggr(args.relation_aggr),
         "num_kinds": int(build_info["kind_vocabulary_size"]) if "ast" in node_feature_dims else None,
@@ -712,7 +730,11 @@ def _train(args, seed=None, dataset=None):
         )
     if args.readout is None:
         args.readout = cfg.CODE_READOUT if code_nodes else cfg.READOUT
-    checked_types = list(NODE_TYPES) if code_nodes else ['pr', 'commit', 'file', 'author']
+    checked_types = list(graph_node_types(build_info)) if code_nodes else ['pr', 'commit', 'file', 'author']
+    # How many numeric columns each node type starts with, when the build declares more than the schema.
+    widths = numeric_widths(build_info) if code_nodes else None
+    spec_path = getattr(args, "feature_spec", None)
+    feature_spec = resolve_feature_spec(spec_path, build_info) if spec_path else None
 
     # ========================================================================
     # FEATURE DIMENSION VALIDATION (for both explicit and stratified splits)
@@ -835,7 +857,7 @@ def _train(args, seed=None, dataset=None):
 
     norm_stats = None
     if args.normalize == "train":
-        norm_stats = fit_normalisation(train_data)
+        norm_stats = fit_normalisation(train_data, widths)
         for graph in list(train_data) + list(val_data) + list(test_data):
             apply_normalisation(graph, norm_stats)
         with open(os.path.join(args.checkpoint_dir, "normalisation.json"), "w") as f:
@@ -848,6 +870,7 @@ def _train(args, seed=None, dataset=None):
         (args.drop_groups or "").split(","),
         (args.keep_groups or "").split(",") if args.keep_groups else None,
         code_nodes=code_nodes,
+        extra_types=tuple(extras(build_info)["node_types"]) if code_nodes else (),
     )
 
     # The token vocabulary is fitted on the training split, like the normalisation, and every graph gets
@@ -869,8 +892,16 @@ def _train(args, seed=None, dataset=None):
 
     if dropped_groups:
         for graph in list(train_data) + list(val_data) + list(test_data):
-            apply_feature_mask(graph, dropped_groups)
+            apply_feature_mask(graph, dropped_groups, widths)
         logger.info("Removed feature groups: %s", dropped_groups)
+    if feature_spec and feature_spec["removed"]:
+        for graph in list(train_data) + list(val_data) + list(test_data):
+            apply_column_mask(graph, feature_spec["removed"])
+        names = numeric_columns(build_info)
+        if args.normalize != "train":
+            logger.warning("A feature spec without --normalize train zeroes raw values, not the training mean")
+        logger.info("Feature spec %s removed: %s", spec_path,
+                    {t: [names[t][i] for i in columns] for t, columns in feature_spec["removed"].items()})
     if code_nodes:
         node_feature_dims = {t: w for t, w in node_feature_dims.items() if t not in dropped_groups}
 
@@ -1253,6 +1284,7 @@ def _train(args, seed=None, dataset=None):
         "git_sha": _git_sha(),
         "args": {k: v for k, v in vars(args).items()},
         "dropped_groups": dropped_groups,
+        **({"feature_spec": feature_spec} if feature_spec else {}),
         "node_feature_dims": node_feature_dims,
         "n_train": len(train_data),
         "n_val": len(val_data),
@@ -1504,6 +1536,11 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         '--keep_groups', type=str, default='',
         help='Comma-separated feature groups to keep; every other group is removed.',
+    )
+    parser.add_argument(
+        '--feature_spec', type=str, default=None,
+        help='A feature spec (TOML): the inputs each node type keeps, by name. The others are zeroed after '
+             'normalisation, like a dropped group (feature_groups.read_feature_spec).',
     )
 
     return parser

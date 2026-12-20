@@ -94,12 +94,104 @@ TEXT_EMBEDDING_DIM = 768
 EMBEDDED_NODE_TYPES = ("pr", "commit", "file")
 
 
+# The inherited node types' numeric columns by name, in the encoders' order (graph_building/node_encoders*.py).
+# Names only: they are not part of the schema digest, so adding them changes no graph.
+PR_COLUMNS = ("total_churn", "num_commits", "test_inclusion", "test_churn", "test_files_count", "test_to_src_ratio",
+              "src_churn", "src_files_count", "title_word_count", "description_word_count", "readability_cli",
+              "technical_keyword_count", "bug_fix")
+AUTHOR_COLUMNS = ("prior_prs", "prior_buggy_prs", "prior_clean_prs", "prior_bug_rate", "prior_avg_pr_size",
+                  "is_core_contributor", "is_first_pr", "commit_count_in_pr")
+COMMIT_COLUMNS = ("additions", "deletions", "total", "position_ratio", "hours_since_open", "files", "files_added",
+                  "files_deleted", "files_modified", "files_renamed")
+FILE_COLUMNS = ("additions", "deletions", "is_test", "is_config", "is_source", "is_added", "is_modified",
+                "is_deleted", "is_renamed", "extension")
+
+
+# --------------------------------------------------------------------------- extras
+# A graph may hold more than the schema above when its build record declares it under "extras". Builds that
+# declare nothing are read exactly as before, and the schema digest does not change. The declaration:
+#
+#   pr_columns            names of stored features appended to the PR node's numbers, after the 13
+#   method_embedding_dim  width of an embedding appended to the method node's numbers (a method's own diff)
+#   node_types            more node types, {"stmt": {"columns": ["changed", ...], "embedding": 768}}: the
+#                         named numeric columns, then the embedding
+#   edge_types            their relations, [["stmt", "cdg", "stmt"], ...], each way as its own relation
+#
+# Every graph of one dataset must declare the same extras (code_graph_data.BuildIdentity).
+
+def extras(build: Optional[dict] = None) -> Dict[str, Any]:
+    """The build record's extras with every key present, checked: a wrong declaration raises ValueError."""
+    declared = (build or {}).get("extras") or {}
+    unknown = set(declared) - {"pr_columns", "method_embedding_dim", "node_types", "edge_types"}
+    if unknown:
+        raise ValueError(f"unknown extras {sorted(unknown)}")
+    pr_columns = tuple(declared.get("pr_columns") or ())
+    if len(set(pr_columns)) != len(pr_columns) or set(pr_columns) & set(PR_COLUMNS):
+        raise ValueError(f"extra PR columns repeat a name or an existing column: {pr_columns}")
+    node_types = {}
+    for name, spec in (declared.get("node_types") or {}).items():
+        if name in NODE_TYPES:
+            raise ValueError(f"extra node type {name!r} is already in the schema")
+        columns = tuple(spec.get("columns") or ())
+        if len(set(columns)) != len(columns):
+            raise ValueError(f"extra node type {name!r} repeats a column name")
+        node_types[name] = {"columns": columns, "embedding": int(spec.get("embedding") or 0)}
+    known = set(NODE_TYPES) | set(node_types)
+    edge_types = tuple(tuple(e) for e in declared.get("edge_types") or ())
+    for edge in edge_types:
+        if len(edge) != 3 or edge[0] not in known or edge[2] not in known:
+            raise ValueError(f"extra relation {edge} does not join known node types {sorted(known)}")
+        if edge in EDGE_TYPES:
+            raise ValueError(f"extra relation {edge} is already in the schema")
+    if len(set(edge_types)) != len(edge_types):
+        raise ValueError("an extra relation is declared twice")
+    return {"pr_columns": pr_columns, "method_embedding_dim": int(declared.get("method_embedding_dim") or 0),
+            "node_types": node_types, "edge_types": edge_types}
+
+
+def extras_digest(build: Optional[dict] = None) -> str:
+    """Short hash of the declared extras, or "" without any. Two graphs trained together must agree on it."""
+    declared = extras(build)
+    if not any(declared.values()):
+        return ""
+    return hashlib.sha256(json.dumps(declared, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def graph_node_types(build: Optional[dict] = None) -> tuple:
+    """The node types a version 6 graph with this build record holds, the schema's first."""
+    return NODE_TYPES + tuple(extras(build)["node_types"])
+
+
+def graph_edge_types(build: Optional[dict] = None) -> tuple:
+    """The relations a version 6 graph with this build record holds, the schema's first."""
+    return EDGE_TYPES + extras(build)["edge_types"]
+
+
+def numeric_columns(build: Optional[dict] = None) -> Dict[str, tuple]:
+    """The numeric columns of every node type by name, before any embedding."""
+    declared = extras(build)
+    columns = {"pr": PR_COLUMNS + declared["pr_columns"], "commit": COMMIT_COLUMNS, "file": FILE_COLUMNS,
+               "author": AUTHOR_COLUMNS, "method": METHOD_COLUMNS, "ast": AST_COLUMNS}
+    columns.update({name: spec["columns"] for name, spec in declared["node_types"].items()})
+    return columns
+
+
+def numeric_widths(build: Optional[dict] = None) -> Dict[str, int]:
+    """How many numeric columns each node type starts with. Anything after them is an embedding."""
+    return {name: len(columns) for name, columns in numeric_columns(build).items()}
+
+
 def node_widths(build: Optional[dict] = None) -> Dict[str, int]:
     """The feature width of each node type in a version 6 graph with this build record."""
     widths = dict(NODE_WIDTHS)
     if build and build.get("text_embeddings"):
         for node_type in EMBEDDED_NODE_TYPES:
             widths[node_type] += TEXT_EMBEDDING_DIM
+    declared = extras(build)
+    widths["pr"] += len(declared["pr_columns"])
+    widths["method"] += declared["method_embedding_dim"]
+    for name, spec in declared["node_types"].items():
+        widths[name] = len(spec["columns"]) + spec["embedding"]
     return widths
 
 

@@ -23,7 +23,11 @@ from torch_geometric.nn import (
 # Node types where one element can carry the risk on its own, so an average
 # would wash it out. A mean over 468 `ast` nodes gives each one 1/468; a max
 # does not divide at all. Measured in docs/impl/AST/AST_CORPUS_MEASUREMENT.md.
-MEAN_MAX_TYPES = ("method", "ast")
+# `stmt` is the model study's statement node (graph_schema.extras): one source
+# line of a changed method, for PDG, DFG and CFG graphs.
+MEAN_MAX_TYPES = ("method", "ast", "stmt")
+# How many hops each of them sits from the PR node: method -> file -> commit -> pr.
+PR_DISTANCE = {"method": 3, "ast": 4, "stmt": 4}
 
 EdgeType = Tuple[str, str, str]
 
@@ -139,8 +143,7 @@ class HeteroGNN(nn.Module):
         # and contribute exactly nothing. Say so rather than let it look like a
         # negative result.
         if readout == "pr_only":
-            distance = {"method": 3, "ast": 4}
-            inert = [t for t in MEAN_MAX_TYPES if t in self.node_types and num_layers < distance[t]]
+            inert = [t for t in MEAN_MAX_TYPES if t in self.node_types and num_layers < PR_DISTANCE[t]]
             if inert:
                 warnings.warn(
                     f"readout='pr_only' with node types {inert} present. These sit "
@@ -229,6 +232,13 @@ class HeteroGNN(nn.Module):
         self.token_bag = nn.EmbeddingBag(token_vocab_size, token_dim, mode="mean", padding_idx=0) if (
             token_vocab_size is not None and any(t in self.node_types for t in ("method", "ast"))) else None
 
+    def _pools(self, node_type: str) -> str:
+        """How the per-type readout pools a node type: ast as configured, other MEAN_MAX_TYPES by both, the rest by
+        the mean."""
+        if node_type == "ast":
+            return self.ast_pool
+        return "both" if node_type in MEAN_MAX_TYPES else "mean"
+
     def _dim(self, node_type: str) -> int:
         """A node type's hidden width: hidden_dims overrides it, e.g. {"ast": 32}."""
         return self.hidden_dims.get(node_type, self.hidden_dim)
@@ -263,8 +273,7 @@ class HeteroGNN(nn.Module):
 
         width = self._dim("pr")  # h_pr_main
         for node_type in self.readout_types:
-            pools = self.ast_pool if node_type == "ast" else ("both" if node_type == "method" else "mean")
-            width += self._dim(node_type) * (2 if pools == "both" else 1)
+            width += self._dim(node_type) * (2 if self._pools(node_type) == "both" else 1)
         width += len(self.readout_types)  # one presence flag per type
         return width
 
@@ -316,7 +325,7 @@ class HeteroGNN(nn.Module):
         for node_type in self.readout_types:
             x = x_dict[node_type]
             batch = self._batch_index(data, node_type, x.size(0), device)
-            pools = self.ast_pool if node_type == "ast" else ("both" if node_type == "method" else "mean")
+            pools = self._pools(node_type)
 
             if x.size(0) == 0:
                 # No nodes of this type anywhere in the batch. Emitting zeros

@@ -141,6 +141,29 @@ python HeterogeneousGraphBuilding\graph_training\score_pr.py --pr 4455 --db-name
 It refuses a run whose graphs were built with other versions, schema or kind vocabulary. For a PR in the
 run's validation or test split, it shows the stored probability as a check.
 
+### Extra inputs and feature specs (the model study)
+
+The experiments repository's `model-study` builds graphs that hold more than this schema and trains them here.
+Such a build says what it adds in its record, under `extras` (`graph_schema.extras`):
+
+| `extras` key | Adds |
+|---|---|
+| `pr_columns` | stored features, appended to the PR node's 13 numbers |
+| `method_embedding_dim` | an embedding of each method's own diff, after the method's 39 numbers |
+| `node_types`, `edge_types` | more node types and their relations, such as `stmt` for PDG, DFG and CFG graphs |
+
+The loader, the normalisation, the groups and the model follow the record, and graphs with different extras never
+train together. A build that declares nothing is read exactly as before, and the schema digest does not change.
+
+| Option | Meaning |
+|---|---|
+| `--feature_spec spec.toml` | the inputs each node type keeps, by name (`graph_schema.numeric_columns`). The others are zeroed after normalisation, as a dropped group is. The run record keeps the removed columns, and a reloaded run removes them again |
+| `--drop_groups stmt` | removes an extra node type |
+| `--drop_groups code_text` | zeroes the embeddings of file diffs, method diffs and extra code nodes, and keeps every number: what the model reads of the code's text. `TrainedRun.without_code_text` does the same for graphs already prepared |
+
+`score_pr.py` builds graphs without extras, so it refuses a run trained on them unless `--graph-file` names a
+graph that has them.
+
 ## Tuning
 
 ```powershell
